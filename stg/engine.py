@@ -73,9 +73,13 @@ class Config:
         # editors treat as their own zoom but the bare desktop ignores.
         self.zoom_mode = "desktop"
 
-        # Bypass.
-        self.bypass_fingers = 4
-        self.bypass_hold_ms = 1500
+        # Bypass. Three fingers rather than four, and a shorter hold: this is
+        # the escape hatch you reach for when the pointer model is in your way
+        # -- most obviously when the Steam on-screen keyboard is up, since that
+        # keyboard is touch input and a trackpad swallows it. It has to be easy
+        # enough to do in a hurry, and no other gesture uses three fingers.
+        self.bypass_fingers = 3
+        self.bypass_hold_ms = 1000
 
         self.enable_pointer = True
         self.enable_click = True

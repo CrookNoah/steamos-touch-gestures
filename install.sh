@@ -152,8 +152,11 @@ if [ ! -f "$CONFIG" ]; then
 # enable_zoom        = true   # two finger pinch -> zoom
 
 # --- panic switch -----------------------------------------------------------
-# bypass_fingers  = 4       # hold this many fingers...
-# bypass_hold_ms  = 1500    # ...this long to disable/enable gestures
+# Hold this many fingers this long to hand the touchscreen back to the OS.
+# You need this whenever something else wants real touch -- above all the
+# Steam on-screen keyboard, which cannot be typed on through a trackpad.
+# bypass_fingers  = 3
+# bypass_hold_ms  = 1000
 CONF
 fi
 
@@ -196,6 +199,26 @@ EOF
 systemctl --user daemon-reload
 systemctl --user enable "$APP_NAME.service" >/dev/null
 
+# A clickable off switch. The trackpad model swallows the Steam on-screen
+# keyboard, because that keyboard is touch input -- so recovering from it must
+# never itself require typing a command.
+say "Adding the on/off launcher"
+DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+install -d "$DESKTOP_DIR"
+cat > "$DESKTOP_DIR/$APP_NAME.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=Touch Gestures: On/Off
+Comment=Turn the trackpad-style touchscreen gestures off or back on
+Exec=$LAUNCHER --toggle
+Icon=input-touchpad
+Terminal=false
+Categories=Settings;Utility;
+Keywords=touch;trackpad;gesture;pointer;keyboard;
+EOF
+chmod +x "$DESKTOP_DIR/$APP_NAME.desktop"
+update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
+
 # --------------------------------------------------------------------- verify
 say "Checking hardware access"
 DETECTED="$("$LAUNCHER" --list 2>/dev/null | grep TOUCHSCREEN || true)"
@@ -231,14 +254,17 @@ fi
 cat <<EOF
 
   Gestures (the screen is a trackpad now)
+    THREE FINGERS HELD 1s ....... emergency off/on (use this for typing)
     one finger drag ............. move the pointer
     one finger tap .............. left click
     tap, then hold and drag ..... click and drag (select text, move windows)
     two finger drag ............. scroll
     two finger pinch ............ zoom the whole desktop (KWin magnifier)
     two finger tap .............. right click
-    four fingers held 1.5s ...... panic switch: back to normal touch
+    three fingers held 1s ....... panic switch: back to normal touch
 
+  Can't type?          Hold THREE fingers for 1 second, or click
+                       "Touch Gestures: On/Off" in the application menu.
   Nothing happening?   $CMD --doctor
   Watch it live ....   $CMD --debug
   Config ..........    $CONFIG

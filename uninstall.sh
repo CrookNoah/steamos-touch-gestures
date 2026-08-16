@@ -28,6 +28,7 @@ systemctl --user disable "$APP_NAME.service" 2>/dev/null || true
 
 say "Removing user files"
 rm -f "$UNIT" "$LAUNCHER" "$CONFIG"
+rm -f "${XDG_DATA_HOME:-$HOME/.local/share}/applications/$APP_NAME.desktop"
 rm -rf "$INSTALL_DIR"
 
 # Drop the PATH line the installer may have appended (marker + the line after).

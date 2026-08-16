@@ -12,6 +12,21 @@ without touching the immutable system image.
 Deliberately does **not** run in Gaming Mode / Big Picture, where gamescope and
 Steam Input already own the touchscreen.
 
+## Can't type? Read this first
+
+The Steam on-screen keyboard **is touch input**, so a trackpad swallows it:
+tapping a key moves the pointer instead of pressing the key. Two ways out, both
+without a keyboard:
+
+- **Hold three fingers on the screen for one second.** Normal touch comes back
+  immediately and the keyboard works. Three fingers again to return to trackpad
+  mode.
+- **Application menu → "Touch Gestures: On/Off".** Click it. This one persists
+  across reboots.
+
+The same applies to anything else that wants real touch. The panic switch is
+the intended tool, not a workaround.
+
 ## Install
 
 **A reboot is part of the install, not an optional extra.** Gestures cannot
@@ -122,13 +137,18 @@ re-download with the update command above and run `./uninstall.sh` from there.
 | Two fingers, drag | **Scroll** |
 | Two fingers, pinch | **Zoom the whole desktop** (KWin magnifier) |
 | Two fingers, tap | **Right click** at the pointer |
-| Four fingers held 1.5s | Panic switch — hand the touchscreen back to the OS |
+| **Three fingers held 1s** | **Panic switch** — hand the touchscreen back to the OS |
 
 **The screen is a trackpad, not a touchscreen.** While the daemon is running,
 touches never reach the compositor — tapping a button does not press the button
 under your finger, it clicks wherever the pointer is. That is the whole point:
-direct touch cannot hit small desktop targets, and a pointer can. If you want
-plain touch back for a moment, hold four fingers on the screen for 1.5 seconds.
+direct touch cannot hit small desktop targets, and a pointer can.
+
+The cost is that anything expecting real touch stops working, and the Steam
+on-screen keyboard is the one that will bite you: it is touch input, so you
+cannot type on it through a trackpad. Hold three fingers for a second to get
+normal touch back, or click "Touch Gestures: On/Off" in the application menu
+to switch off for good.
 
 **Click-and-drag is a tap followed by a press.** Tap once, then put the finger
 straight back down and move it: the button stays held until you lift. Without
@@ -162,7 +182,7 @@ systemctl --user restart steamos-touch-gestures
 | `enable_right_click` | `true` | Two-finger tap |
 | `enable_scroll` | `true` | Two-finger drag |
 | `enable_zoom` | `true` | Two-finger pinch |
-| `bypass_fingers` / `bypass_hold_ms` | `4` / `1500` | Panic switch |
+| `bypass_fingers` / `bypass_hold_ms` | `3` / `1000` | Panic switch |
 
 If the pointer feels too slow or too fast, `cursor_speed` is the setting to
 change; everything else can stay at its default.

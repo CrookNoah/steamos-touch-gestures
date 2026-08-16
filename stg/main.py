@@ -7,6 +7,7 @@ import glob
 import os
 import re
 import select
+import shutil
 import signal
 import subprocess
 import sys
@@ -164,6 +165,37 @@ def _run(*args):
         return result.returncode, (result.stdout or "").strip(), (result.stderr or "").strip()
     except (OSError, subprocess.SubprocessError) as exc:
         return 1, "", str(exc)
+
+
+def notify(title, body):
+    """Desktop notification. Best effort; never a reason to fail."""
+    if not shutil.which("notify-send"):
+        return
+    try:
+        subprocess.run(["notify-send", "-a", "steamos-touch-gestures", title, body],
+                       timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def cmd_toggle(_args):
+    """Turn gestures off or on, persistently, without needing a keyboard.
+
+    The trackpad model swallows the Steam on-screen keyboard, because that
+    keyboard is touch input. Recovering from that must not itself require
+    typing a command, so this is wired to a desktop launcher you can click.
+    """
+    unit = "steamos-touch-gestures.service"
+    code, _, _ = _run("systemctl", "--user", "is-active", unit)
+    if code == 0:
+        _run("systemctl", "--user", "disable", "--now", unit)
+        log("touch gestures OFF - normal touchscreen restored")
+        notify("Touch gestures OFF", "Normal touchscreen restored.")
+    else:
+        _run("systemctl", "--user", "enable", "--now", unit)
+        log("touch gestures ON - the screen is a trackpad again")
+        notify("Touch gestures ON", "The screen is a trackpad again.")
+    return 0
 
 
 def cmd_fix_service(_args):
@@ -448,6 +480,8 @@ def main(argv=None):
         prog="steamos-touch-gestures",
         description="Touchscreen gestures for SteamOS Desktop Mode.",
     )
+    parser.add_argument("--toggle", action="store_true",
+                        help="turn gestures off or on (persistently)")
     parser.add_argument("--doctor", action="store_true",
                         help="diagnose why gestures are not working, and exit")
     parser.add_argument("--fix-service", action="store_true",
@@ -464,6 +498,8 @@ def main(argv=None):
                         help="run even if a gamescope session is detected")
     args = parser.parse_args(argv)
 
+    if args.toggle:
+        return cmd_toggle(args)
     if args.list:
         return cmd_list()
     if args.doctor:
