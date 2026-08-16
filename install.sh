@@ -85,6 +85,27 @@ exec python3 -m stg.main "\$@"
 EOF
 chmod +x "$LAUNCHER"
 
+# SteamOS does not put ~/.local/bin on PATH, so the bare command name would be
+# "command not found" even though the install worked. Add it, and meanwhile
+# print the absolute path in every instruction below so nothing depends on the
+# user opening a new shell first.
+CMD="$LAUNCHER"
+case ":$PATH:" in
+    *":$BIN_DIR:"*)
+        CMD="$APP_NAME"
+        ;;
+    *)
+        MARKER="# added by $APP_NAME"
+        if [ -f "$HOME/.bashrc" ] && grep -qF "$MARKER" "$HOME/.bashrc" 2>/dev/null; then
+            :
+        else
+            printf '\n%s\nexport PATH="$HOME/.local/bin:$PATH"\n' "$MARKER" >> "$HOME/.bashrc"
+        fi
+        warn "$BIN_DIR is not on your PATH; added it to ~/.bashrc."
+        warn "It applies to NEW terminals. Use the full path in this one."
+        ;;
+esac
+
 if [ ! -f "$CONFIG" ]; then
     say "Writing default config to $CONFIG"
     install -d "$(dirname "$CONFIG")"
@@ -167,7 +188,7 @@ if [ -n "$DETECTED" ]; then
     say "Found touchscreen: $(echo "$DETECTED" | head -1 | sed 's/  */ /g')"
 else
     warn "No touchscreen detected yet. After a reboot, check with:"
-    warn "    $APP_NAME --list"
+    warn "    $CMD --list"
 fi
 
 UINPUT_OK=0
@@ -180,7 +201,7 @@ if [ "$NEEDS_RELOGIN" = "1" ] || [ "$UINPUT_OK" = "0" ] || [ -z "$DETECTED" ]; t
     warn " permissions changed; neither applies to an already-running session.)"
     echo
     say  "Reboot, then you're done. If gestures still do nothing, run:"
-    echo "    $APP_NAME --doctor"
+    echo "    $CMD --doctor"
 else
     systemctl --user restart "$APP_NAME.service" || true
     sleep 1
@@ -188,7 +209,7 @@ else
         say "Running. Gestures are live now."
     else
         warn "Service did not start. Diagnose with:"
-        echo "    $APP_NAME --doctor"
+        echo "    $CMD --doctor"
     fi
 fi
 
@@ -202,8 +223,8 @@ cat <<EOF
     two fingers + third tap ..... left click at the cursor
     four fingers held 1.5s ...... panic switch: disable/enable gestures
 
-  Nothing happening?   $APP_NAME --doctor
-  Watch it live ....   $APP_NAME --debug
+  Nothing happening?   $CMD --doctor
+  Watch it live ....   $CMD --debug
   Config ..........    $CONFIG
   Uninstall .......    $SOURCE_DIR/uninstall.sh
 EOF

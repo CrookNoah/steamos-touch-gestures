@@ -96,8 +96,14 @@ actually started the service — and tells you which link is broken and how to
 fix it:
 
 ```sh
-steamos-touch-gestures --doctor
+~/.local/bin/steamos-touch-gestures --doctor
 ```
+
+The full path is used here because SteamOS does not put `~/.local/bin` on
+`PATH`. The installer appends it to `~/.bashrc`, but that only applies to
+terminals opened afterwards — so in the terminal you installed from, the bare
+command name gives `command not found` even though the install worked fine.
+Every command below works with the full path too.
 
 The most common cause is the **service being enabled but never started**,
 because it got bound to a systemd target this session doesn't activate. The
