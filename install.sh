@@ -130,8 +130,15 @@ if [ ! -f "$CONFIG" ]; then
 #   app     = send Ctrl+wheel. Browsers, editors and file managers zoom
 #             their own content; the bare desktop ignores it.
 
+# --- cursor -----------------------------------------------------------------
+# cursor_mode = absolute
+#   absolute = the pointer sits at the midpoint of your two fingers. You can
+#              see where it is, and pinch-zoom magnifies where you pinch.
+#   relative = trackpad style, nudged from wherever it already is. Finer
+#              control, but subject to pointer acceleration.
+
 # --- feel -------------------------------------------------------------------
-# cursor_speed     = 1.4    # two-finger cursor sensitivity
+# cursor_speed     = 1.4    # two-finger cursor sensitivity (relative mode only)
 # zoom_step_px     = 55     # finger separation per zoom step (lower = faster)
 # hold_handoff_ms  = 600    # stationary hold before the compositor takes over
 # tap_ms           = 250    # how quick the second-finger tap must be

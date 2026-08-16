@@ -225,7 +225,7 @@ class RightClick(unittest.TestCase):
 
 class TwoFingerCursor(unittest.TestCase):
     def test_parallel_drag_moves_the_cursor(self):
-        engine, out, ts = build(cursor_speed=1.0)
+        engine, out, ts = build(cursor_mode="relative", cursor_speed=1.0)
         ts.down(0, 600, 500)
         ts.down(1, 800, 500)
         ts.advance(20)
@@ -243,7 +243,7 @@ class TwoFingerCursor(unittest.TestCase):
         self.assertNotIn("zoom", out.names(), "a parallel drag must not zoom")
 
     def test_no_touch_events_leak_during_a_two_finger_gesture(self):
-        _, out, ts = build()
+        _, out, ts = build(cursor_mode="relative")
         ts.down(0, 600, 500)
         ts.down(1, 800, 500)
         ts.advance(20)
@@ -258,7 +258,7 @@ class TwoFingerCursor(unittest.TestCase):
     def test_drag_survives_per_finger_jitter(self):
         # Real digitisers wobble a few pixels per finger per frame. That noise
         # must not accumulate into a bogus "the user is pinching" verdict.
-        _, out, ts = build(cursor_speed=1.0)
+        _, out, ts = build(cursor_mode="relative", cursor_speed=1.0)
         ts.down(0, 600, 500)
         ts.down(1, 800, 500)
         ts.advance(20)
@@ -276,7 +276,7 @@ class TwoFingerCursor(unittest.TestCase):
         # Some panels report each slot in its own SYN frame. Between the two
         # frames the finger separation swings by the full step, which used to
         # mislock the gesture into zoom.
-        _, out, ts = build(cursor_speed=1.0)
+        _, out, ts = build(cursor_mode="relative", cursor_speed=1.0)
         ts.down(0, 600, 500)
         ts.down(1, 800, 500)
         ts.advance(20)
@@ -287,8 +287,57 @@ class TwoFingerCursor(unittest.TestCase):
         self.assertTrue(out.only("move_rel"), "expected relative cursor motion")
         self.assertNotIn("zoom", out.names())
 
+    def test_absolute_is_the_default(self):
+        self.assertEqual(Config().cursor_mode, "absolute")
+
+    def test_absolute_mode_puts_the_pointer_between_the_fingers(self):
+        _, out, ts = build()
+        ts.down(0, 600, 500)
+        ts.down(1, 800, 500)
+        ts.advance(20)
+        for offset in range(20, 220, 20):
+            ts.move_many({0: (600 + offset, 500), 1: (800 + offset, 500)})
+            ts.advance(10)
+        placements = out.only("move_abs")
+        self.assertTrue(placements, "the pointer must follow the fingers")
+        # Last placement should be the midpoint of the two final positions.
+        self.assertAlmostEqual(placements[-1][0], (800 + 1000) / 2.0, places=3)
+        self.assertAlmostEqual(placements[-1][1], 500.0, places=3)
+        self.assertNotIn("move_rel", out.names(), "absolute mode must not also nudge")
+
+    def test_pointer_follows_a_pinch_so_the_magnifier_centres_there(self):
+        # The bug this fixes: KWin zooms at the pointer, and a pinch never
+        # moved the pointer, so it always magnified the same stale spot.
+        _, out, ts = build(zoom_step_px=50)
+        ts.down(0, 900, 400)
+        ts.down(1, 1000, 400)
+        ts.advance(20)
+        for step in range(1, 11):
+            ts.move_many({0: (900 - step * 30, 400), 1: (1000 + step * 30, 400)})
+            ts.advance(10)
+        self.assertTrue(out.only("zoom"), "should have zoomed")
+        placements = out.only("move_abs")
+        self.assertTrue(placements, "the pointer must be placed before zooming")
+        for x, y in placements:
+            self.assertAlmostEqual(x, 950.0, places=3,
+                                   msg="pinch centre stays put; pointer should too")
+            self.assertAlmostEqual(y, 400.0, places=3)
+        names = out.names()
+        self.assertLess(names.index("move_abs"), names.index("zoom"),
+                        "the pointer must be placed before the zoom keys")
+
+    def test_relative_mode_still_available(self):
+        _, out, ts = build(cursor_mode="relative", cursor_speed=1.0)
+        ts.down(0, 600, 500)
+        ts.down(1, 800, 500)
+        ts.advance(20)
+        for offset in range(20, 220, 20):
+            ts.move_many({0: (600 + offset, 500), 1: (800 + offset, 500)})
+            ts.advance(10)
+        self.assertTrue(out.only("move_rel"))
+
     def test_cursor_drag_can_be_disabled(self):
-        _, out, ts = build(enable_cursor_drag=False)
+        _, out, ts = build(cursor_mode="relative", enable_cursor_drag=False)
         ts.down(0, 600, 500)
         ts.down(1, 800, 500)
         ts.advance(20)
@@ -368,13 +417,14 @@ class ClickAtCursor(unittest.TestCase):
         ts.down(2, 400, 900)
         ts.advance(60)
         ts.up(2)
-        self.assertEqual(out.names()[-2:], ["button_down", "button_up"])
+        buttons = [n for n in out.names() if n.startswith("button_")]
+        self.assertEqual(buttons, ["button_down", "button_up"])
         self.assertEqual(engine.state, GESTURE, "the gesture continues after a click")
 
     def test_third_finger_held_drags(self):
         # Press, move the cursor while held, release: this is what makes text
         # selection and window dragging possible.
-        engine, out, ts = self._into_gesture(cursor_speed=1.0)
+        engine, out, ts = self._into_gesture(cursor_mode="relative", cursor_speed=1.0)
         ts.down(2, 400, 900)
         ts.advance(20)
         pressed_at = len(out.calls)
@@ -421,7 +471,7 @@ class ClickAtCursor(unittest.TestCase):
     def test_losing_a_driving_finger_ends_the_gesture(self):
         # If a primary lifts, the third finger must not silently take its place
         # -- the centroid would jump and the cursor would teleport.
-        engine, out, ts = self._into_gesture(cursor_speed=1.0)
+        engine, out, ts = self._into_gesture(cursor_mode="relative", cursor_speed=1.0)
         ts.down(2, 100, 100)
         ts.advance(20)
         before = len(out.only("move_rel"))

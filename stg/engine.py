@@ -57,7 +57,13 @@ class Config:
         # Two finger.
         self.mode_lock_px = 18  # displacement needed to lock zoom vs move
         self.mode_lock_ms = 60  # evidence window before committing to a mode
-        self.cursor_speed = 1.4  # relative-motion multiplier
+        # "absolute" puts the pointer at the midpoint of your two fingers, so
+        # you can see it and the magnifier zooms where you are pinching.
+        # "relative" nudges it from wherever it already is, trackpad style,
+        # which gives finer control but is subject to pointer acceleration and
+        # leaves the cursor somewhere else entirely until you find it.
+        self.cursor_mode = "absolute"
+        self.cursor_speed = 1.4  # relative-mode motion multiplier
         self.zoom_step_px = 55  # finger separation per zoom step
         # "desktop" drives KWin's Zoom effect (Meta +/-) and magnifies the whole
         # screen, panels and all. "app" sends Ctrl+wheel, which browsers and
@@ -407,6 +413,15 @@ class Engine:
         dcy = current[1] - previous[1]
         dspread = current[2] - previous[2]
 
+        # In absolute mode the pointer simply follows the midpoint of the two
+        # fingers, from the very first frame and regardless of which mode we
+        # settle into. That makes the cursor visibly track your hand instead of
+        # creeping from wherever it was, and it means the magnifier zooms where
+        # you are pinching rather than at a stale pointer position.
+        absolute = self.cfg.cursor_mode == "absolute"
+        if absolute and self.cfg.enable_cursor_drag:
+            self.out.move_abs(current[0], current[1])
+
         if self._mode is None:
             # Decide on *net displacement since the gesture began*, not on the
             # per-frame path length, so sensor jitter cancels instead of piling
@@ -430,8 +445,8 @@ class Engine:
             dspread = current[2] - self._start_spread
 
         if self._mode == MODE_MOVE:
-            if not self.cfg.enable_cursor_drag:
-                return
+            if not self.cfg.enable_cursor_drag or absolute:
+                return  # absolute mode already placed the pointer above
             fx = dcx * self.cfg.cursor_speed + self._rem_x
             fy = dcy * self.cfg.cursor_speed + self._rem_y
             ix, iy = int(fx), int(fy)
@@ -441,6 +456,12 @@ class Engine:
         else:
             if not self.cfg.enable_zoom:
                 return
+            if not absolute:
+                # KWin's magnifier centres on the pointer, so put the pointer
+                # between the fingers first. Without this the zoom lands
+                # wherever the cursor was last left -- the same spot every
+                # time, no matter where you actually pinch.
+                self.out.move_abs(current[0], current[1])
             self._zoom_acc += dspread
             step = self.cfg.zoom_step_px
             notches = int(self._zoom_acc / step)

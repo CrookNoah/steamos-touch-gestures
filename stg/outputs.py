@@ -53,6 +53,7 @@ class Output:
     def touch_up(self): ...
     def touch_tap(self, x, y): ...
     def move_rel(self, dx, dy): ...
+    def move_abs(self, x, y): ...
     def zoom(self, notches): ...
     def zoom_end(self): ...
     def right_click_at(self, x, y): ...
@@ -69,6 +70,7 @@ class UinputOutput(Output):
         self._meta_held = False
         self._touch_id = 0
         self._touching = False
+        self._last_abs = None
 
         x = source.absinfo(ABS_MT_POSITION_X)
         y = source.absinfo(ABS_MT_POSITION_Y)
@@ -236,11 +238,18 @@ class UinputOutput(Output):
     def button_up(self):
         self.mouse.emit([(EV_KEY, BTN_LEFT, 0)])
 
-    # ---------------------------------------------------------- absolute clicks
-    def right_click_at(self, x, y):
+    # -------------------------------------------------------- absolute pointer
+    def move_abs(self, x, y):
+        """Place the system pointer at a screen position."""
         ax = int(round(min(1.0, max(0.0, x / float(self.cfg.screen_width))) * ABS_POINTER_RANGE))
         ay = int(round(min(1.0, max(0.0, y / float(self.cfg.screen_height))) * ABS_POINTER_RANGE))
+        if (ax, ay) == self._last_abs:
+            return
+        self._last_abs = (ax, ay)
         self.pointer.emit([(EV_ABS, ABS_X, ax), (EV_ABS, ABS_Y, ay)])
+
+    def right_click_at(self, x, y):
+        self.move_abs(x, y)
         time.sleep(0.015)
         self.pointer.emit([(EV_KEY, BTN_RIGHT, 1)])
         time.sleep(0.012)

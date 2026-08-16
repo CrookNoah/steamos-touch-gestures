@@ -37,8 +37,11 @@ BOOL_OPTIONS = {
     "enable_click_at_cursor",
 }
 FLOAT_OPTIONS = {"cursor_speed"}
-STRING_OPTIONS = {"zoom_mode"}
-STRING_CHOICES = {"zoom_mode": ("desktop", "app")}
+STRING_OPTIONS = {"zoom_mode", "cursor_mode"}
+STRING_CHOICES = {
+    "zoom_mode": ("desktop", "app"),
+    "cursor_mode": ("absolute", "relative"),
+}
 
 
 def log(message):

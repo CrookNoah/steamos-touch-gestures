@@ -125,10 +125,13 @@ control of the digitiser and republishes single-finger touches through a clone
 of the real device, so everything you already do with one finger keeps working
 exactly as before, including whatever long-press behaviour your apps have.
 
-**The cursor is relative, like a trackpad.** Two fingers drag the pointer from
-wherever it currently is, rather than teleporting it under your fingers. That is
-what makes it useful — you can nudge the cursor into a corner your fingers can't
-comfortably reach.
+**The cursor sits between your two fingers.** Wherever you put them, that is
+where the pointer goes, and it tracks them as you move. This is deliberate: you
+can always see where the pointer is, and because KWin's magnifier centres on the
+pointer, pinching zooms *where you are pinching* rather than at some stale spot
+the cursor was left in. Set `cursor_mode = relative` for trackpad-style nudging
+instead, which gives finer control at the cost of having to find the cursor
+first.
 
 **The third finger is the left mouse button**, not a click shortcut. Putting it
 down presses the button and lifting it releases, so a quick tap is a click and
@@ -149,7 +152,8 @@ systemctl --user restart steamos-touch-gestures
 | `screen_width`, `screen_height` | auto | Display size; auto-detected from DRM |
 | `rotation` | `0` | `0`/`90`/`180`/`270` if the digitiser is rotated vs the panel |
 | `invert_x`, `invert_y` | `false` | Mirror an axis |
-| `cursor_speed` | `1.4` | Two-finger cursor sensitivity |
+| `cursor_mode` | `absolute` | `absolute` = pointer sits between your fingers; `relative` = trackpad style |
+| `cursor_speed` | `1.4` | Two-finger cursor sensitivity (`relative` mode only) |
 | `zoom_mode` | `desktop` | `desktop` = magnify everything via KWin; `app` = Ctrl+wheel |
 | `zoom_step_px` | `55` | Finger separation per zoom step; lower zooms faster |
 | `hold_handoff_ms` | `600` | How long a stationary finger waits before the compositor takes over |
