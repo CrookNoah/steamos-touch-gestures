@@ -115,6 +115,7 @@ re-download with the update command above and run `./uninstall.sh` from there.
 | Two fingers, pinch apart / together | **Zoom the whole desktop** (KWin magnifier) |
 | Two fingers, drag | **Move the mouse cursor**, trackpad style |
 | Two fingers down, tap with a third | **Left click** at the cursor |
+| Two fingers down, *hold* a third | **Click and drag** — select text, drag windows |
 | Four fingers held 1.5s | Panic switch — disable/re-enable all gestures |
 
 Two notes on the design:
@@ -127,8 +128,13 @@ exactly as before, including whatever long-press behaviour your apps have.
 **The cursor is relative, like a trackpad.** Two fingers drag the pointer from
 wherever it currently is, rather than teleporting it under your fingers. That is
 what makes it useful — you can nudge the cursor into a corner your fingers can't
-comfortably reach. The third-finger tap is there so a cursor you dragged
-somewhere is actually clickable; without it the feature would be decorative.
+comfortably reach.
+
+**The third finger is the left mouse button**, not a click shortcut. Putting it
+down presses the button and lifting it releases, so a quick tap is a click and
+holding it while the other two fingers move is a drag. Without the hold half you
+could point at things but never select text, drag a window by its titlebar, move
+a slider, or drag and drop — which would make the cursor mostly decorative.
 
 ## Configuration
 
@@ -153,7 +159,7 @@ systemctl --user restart steamos-touch-gestures
 | `enable_right_click` | `true` | Hold + tap |
 | `enable_zoom` | `true` | Pinch |
 | `enable_cursor_drag` | `true` | Two-finger cursor |
-| `enable_click_at_cursor` | `true` | Third-finger tap |
+| `enable_click_at_cursor` | `true` | Third finger = left mouse button |
 | `bypass_fingers` / `bypass_hold_ms` | `4` / `1500` | Panic switch |
 
 ## Installed, but nothing happens

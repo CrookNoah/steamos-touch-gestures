@@ -141,7 +141,7 @@ if [ ! -f "$CONFIG" ]; then
 # enable_right_click     = true   # hold + tap  -> right click
 # enable_zoom            = true   # pinch       -> zoom
 # enable_cursor_drag     = true   # two fingers -> move the cursor
-# enable_click_at_cursor = true   # third-finger tap -> left click
+# enable_click_at_cursor = true   # third finger -> left button (tap=click, hold=drag)
 
 # --- panic switch -----------------------------------------------------------
 # bypass_fingers  = 4       # hold this many fingers...
@@ -227,7 +227,7 @@ cat <<EOF
     hold one finger + tap ....... right click / context menu
     two fingers pinch ........... zoom the whole desktop (KWin magnifier)
     two fingers drag ............ move the mouse cursor
-    two fingers + third tap ..... left click at the cursor
+    two fingers + third finger .. left button: tap = click, hold = drag
     four fingers held 1.5s ...... panic switch: disable/enable gestures
 
   Nothing happening?   $CMD --doctor

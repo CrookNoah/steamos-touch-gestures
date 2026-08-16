@@ -56,7 +56,8 @@ class Output:
     def zoom(self, notches): ...
     def zoom_end(self): ...
     def right_click_at(self, x, y): ...
-    def left_click(self): ...
+    def button_down(self): ...
+    def button_up(self): ...
     def set_bypass(self, enabled): ...
 
 
@@ -229,9 +230,10 @@ class UinputOutput(Output):
             self.mouse.emit([(EV_KEY, KEY_LEFTMETA, 0)])
             self._meta_held = False
 
-    def left_click(self):
+    def button_down(self):
         self.mouse.emit([(EV_KEY, BTN_LEFT, 1)])
-        time.sleep(0.012)
+
+    def button_up(self):
         self.mouse.emit([(EV_KEY, BTN_LEFT, 0)])
 
     # ---------------------------------------------------------- absolute clicks
@@ -253,6 +255,7 @@ class UinputOutput(Output):
 
     def close(self):
         self.zoom_end()
+        self.button_up()
         self.touch_up()
         for device in (self.touch, self.mouse, self.pointer):
             device.close()

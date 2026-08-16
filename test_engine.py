@@ -350,8 +350,10 @@ class PinchZoom(unittest.TestCase):
 
 
 class ClickAtCursor(unittest.TestCase):
-    def test_third_finger_tap_left_clicks(self):
-        engine, out, ts = build()
+    """The third finger is the left mouse button: down presses, up releases."""
+
+    def _into_gesture(self, **overrides):
+        engine, out, ts = build(**overrides)
         ts.down(0, 600, 500)
         ts.down(1, 800, 500)
         ts.advance(20)
@@ -359,24 +361,76 @@ class ClickAtCursor(unittest.TestCase):
             ts.move_many({0: (600 + offset, 500), 1: (800 + offset, 500)})
             ts.advance(10)
         self.assertEqual(engine.state, GESTURE)
+        return engine, out, ts
+
+    def test_third_finger_tap_is_a_click(self):
+        engine, out, ts = self._into_gesture()
         ts.down(2, 400, 900)
         ts.advance(60)
         ts.up(2)
-        self.assertEqual(out.only("left_click"), [()])
-        self.assertEqual(engine.state, GESTURE, "the gesture continues after the click")
+        self.assertEqual(out.names()[-2:], ["button_down", "button_up"])
+        self.assertEqual(engine.state, GESTURE, "the gesture continues after a click")
 
-    def test_third_finger_that_lingers_does_not_click(self):
-        _, out, ts = build()
-        ts.down(0, 600, 500)
-        ts.down(1, 800, 500)
+    def test_third_finger_held_drags(self):
+        # Press, move the cursor while held, release: this is what makes text
+        # selection and window dragging possible.
+        engine, out, ts = self._into_gesture(cursor_speed=1.0)
+        ts.down(2, 400, 900)
         ts.advance(20)
-        for offset in range(20, 200, 20):
+        pressed_at = len(out.calls)
+        for offset in range(200, 400, 20):
             ts.move_many({0: (600 + offset, 500), 1: (800 + offset, 500)})
             ts.advance(10)
-        ts.down(2, 400, 900)
-        ts.advance(500)
+        moved_while_held = [
+            name for name, _ in out.calls[pressed_at:] if name == "move_rel"
+        ]
+        self.assertTrue(moved_while_held, "the cursor must move while dragging")
+        self.assertNotIn("button_up", out.names(), "button must stay down")
         ts.up(2)
-        self.assertNotIn("left_click", out.names())
+        self.assertEqual(out.names()[-1], "button_up")
+
+    def test_button_is_released_if_the_gesture_ends_first(self):
+        # Lifting the two driving fingers while the third is still down must
+        # not strand the mouse button in the pressed state.
+        engine, out, ts = self._into_gesture()
+        ts.down(2, 400, 900)
+        ts.advance(20)
+        self.assertIn("button_down", out.names())
+        ts.up(0)
+        ts.up(1)
+        self.assertEqual(out.names().count("button_up"), 1)
+        self.assertEqual(engine.state, DEAD)
+
+    def test_button_is_released_on_bypass(self):
+        engine, out, ts = self._into_gesture(bypass_hold_ms=1000)
+        ts.down(2, 400, 900)
+        ts.advance(20)
+        ts.down(3, 500, 950)
+        ts.advance(1100)
+        ts.move_many({s: (500 + s * 100, 800) for s in range(4)})
+        self.assertEqual(engine.state, BYPASS)
+        self.assertEqual(out.names().count("button_up"), 1)
+
+    def test_click_can_be_disabled(self):
+        _, out, ts = self._into_gesture(enable_click_at_cursor=False)
+        ts.down(2, 400, 900)
+        ts.advance(60)
+        ts.up(2)
+        self.assertNotIn("button_down", out.names())
+
+    def test_losing_a_driving_finger_ends_the_gesture(self):
+        # If a primary lifts, the third finger must not silently take its place
+        # -- the centroid would jump and the cursor would teleport.
+        engine, out, ts = self._into_gesture(cursor_speed=1.0)
+        ts.down(2, 100, 100)
+        ts.advance(20)
+        before = len(out.only("move_rel"))
+        ts.up(0)
+        ts.advance(10)
+        ts.move_many({1: (900, 500), 2: (150, 150)})
+        self.assertEqual(engine.state, DEAD)
+        self.assertEqual(len(out.only("move_rel")), before,
+                         "no cursor motion after the gesture ends")
 
 
 class Bypass(unittest.TestCase):
@@ -582,13 +636,20 @@ class Fuzz(unittest.TestCase):
                     ts.advance(rng.choice([5, 20, 120, 700]))
 
                 touching = 0
+                pressed = 0
                 for name, _args in out.calls:
                     if name == "touch_down":
                         touching += 1
                     elif name == "touch_up":
                         touching -= 1
+                    elif name == "button_down":
+                        pressed += 1
+                    elif name == "button_up":
+                        pressed -= 1
                     self.assertIn(touching, (0, 1),
                                   "seed %d: unbalanced touch state" % seed)
+                    self.assertIn(pressed, (0, 1),
+                                  "seed %d: unbalanced mouse button state" % seed)
 
             for slot in sorted(down):
                 ts.up(slot)
@@ -602,6 +663,13 @@ class Fuzz(unittest.TestCase):
                     names.count("touch_down"), names.count("touch_up"),
                     "seed %d: a touch was left pressed" % seed,
                 )
+            # A stranded mouse button is worse than a stranded touch: the
+            # desktop would behave as though you were dragging forever.
+            names = out.names()
+            self.assertEqual(
+                names.count("button_down"), names.count("button_up"),
+                "seed %d: the mouse button was left held" % seed,
+            )
 
 
 class ConfigFile(unittest.TestCase):

@@ -13,13 +13,13 @@ means the same thing regardless of digitiser resolution.
 
 Gesture vocabulary
 ------------------
-1 finger              -> forwarded to a cloned virtual touchscreen (unchanged
-                         tap / drag / scroll / long-press behaviour)
-1 finger + 2nd tap    -> right click at the first finger
-2 fingers apart/together -> Ctrl+wheel zoom
-2 fingers dragged     -> relative cursor movement (trackpad style)
-2 fingers + 3rd tap   -> left click at the cursor
-4 fingers held        -> toggle bypass (release the touchscreen entirely)
+1 finger               -> forwarded to a cloned virtual touchscreen (unchanged
+                          tap / drag / scroll / long-press behaviour)
+1 finger + 2nd tap     -> right click at the first finger
+2 fingers apart/together -> zoom (KWin magnifier, or Ctrl+wheel)
+2 fingers dragged      -> relative cursor movement (trackpad style)
+2 fingers + 3rd finger -> left mouse button: tap to click, hold to drag
+4 fingers held         -> toggle bypass (release the touchscreen entirely)
 """
 
 import math
@@ -118,6 +118,8 @@ class Engine:
         self._armed_at = 0.0
         self._third = None
         self._third_at = 0.0
+        self._button_down = False
+        self._gesture_slots = []
         self._bypass_since = None
         self._bypass_latched = False
         self._gesture_at = 0.0
@@ -329,9 +331,22 @@ class Engine:
         if moved > self.cfg.move_slop:
             self._begin_gesture(now)
 
+    def _release_button(self):
+        if self._button_down:
+            self._button_down = False
+            self.out.button_up()
+
+    def _end_gesture(self):
+        self._release_button()
+        self.out.zoom_end()
+        self._gesture_slots = []
+        self._third = None
+        self.state = DEAD if self.fingers else IDLE
+
     def _begin_gesture(self, now):
         self.state = GESTURE
         self._gesture_at = now
+        self._gesture_slots = [f.slot for f in self._ordered()[:2]]
         self._mode = None
         self._zoom_acc = 0.0
         self._rem_x = self._rem_y = 0.0
@@ -342,36 +357,43 @@ class Engine:
             self._start_cx, self._start_cy, self._start_spread = sample
 
     def _sample_gesture(self):
-        order = self._ordered()
-        if len(order) < 2:
+        if len(self._gesture_slots) < 2:
             return None
-        a, b = order[0], order[1]
+        a = self.fingers.get(self._gesture_slots[0])
+        b = self.fingers.get(self._gesture_slots[1])
+        if a is None or b is None:
+            return None
         cx, cy = (a.x + b.x) / 2.0, (a.y + b.y) / 2.0
         spread = math.hypot(a.x - b.x, a.y - b.y)
         self._last_cx, self._last_cy, self._last_spread = cx, cy, spread
         return cx, cy, spread
 
     def _frame_gesture(self, now, downs, ups):
-        # A third finger tapped while two are down -> left click at the cursor.
-        order = self._ordered()
-        primaries = {f.slot for f in order[:2]}
+        # The third finger is the left mouse button: down is press, up is
+        # release. A quick tap therefore clicks, and holding it while the other
+        # two fingers move drags -- which is what makes text selection, window
+        # dragging and drag-and-drop possible with the cursor at all.
+        primaries = set(self._gesture_slots)
         for slot in downs:
             if slot not in primaries and self._third is None:
                 self._third = slot
                 self._third_at = now
+                if self.cfg.enable_click_at_cursor:
+                    self._button_down = True
+                    self.out.button_down()
         if self._third is not None and self._third in ups:
-            finger = self._lifted[self._third]
-            if (
-                self.cfg.enable_click_at_cursor
-                and (now - finger.t_down) * 1000 <= self.cfg.tap_ms
-                and finger.travel <= self.cfg.tap_slop
-            ):
-                self.out.left_click()
+            self._release_button()
             self._third = None
 
+        # End the gesture if either finger it started with is gone. Letting a
+        # third finger silently take over as a "primary" would teleport the
+        # cursor, because the centroid would jump to a different pair.
+        if any(slot not in self.fingers for slot in self._gesture_slots):
+            self._end_gesture()
+            return
+
         if len(self.fingers) < 2:
-            self.out.zoom_end()
-            self.state = DEAD if self.fingers else IDLE
+            self._end_gesture()
             return
 
         previous = (self._last_cx, self._last_cy, self._last_spread)
@@ -446,6 +468,7 @@ class Engine:
     def _reset_outputs(self):
         if self.state == PASSTHRU:
             self.out.touch_up()
+        self._release_button()
         self.out.zoom_end()
 
     def tick(self, now):
