@@ -31,17 +31,16 @@ LOCK_PATH = os.path.join(
 BOOL_OPTIONS = {
     "invert_x",
     "invert_y",
+    "natural_scroll",
+    "enable_pointer",
+    "enable_click",
     "enable_right_click",
-    "enable_cursor_drag",
+    "enable_scroll",
     "enable_zoom",
-    "enable_click_at_cursor",
 }
 FLOAT_OPTIONS = {"cursor_speed"}
-STRING_OPTIONS = {"zoom_mode", "cursor_mode"}
-STRING_CHOICES = {
-    "zoom_mode": ("desktop", "app"),
-    "cursor_mode": ("absolute", "relative"),
-}
+STRING_OPTIONS = {"zoom_mode"}
+STRING_CHOICES = {"zoom_mode": ("desktop", "app")}
 
 
 def log(message):

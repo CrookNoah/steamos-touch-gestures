@@ -1,39 +1,44 @@
-"""Gesture recognition state machine.
+"""Gesture recognition state machine — trackpad model.
+
+The touchscreen is treated as a trackpad, the way Chrome Remote Desktop's
+trackpad mode does, rather than as a direct-touch surface. Your finger does not
+press what is underneath it; it moves a pointer, and you click where the pointer
+is. That is what makes a desktop usable on a handheld: you can reach a 16-pixel
+window control precisely, which direct touch cannot do.
 
 Deliberately free of syscalls: it consumes decoded multi-touch events and calls
-methods on an output sink. That makes the interesting half of the daemon
-testable without a touchscreen (see ``test_engine.py``).
-
-Coordinate handling
--------------------
-The engine works in *screen pixels*. Raw device coordinates are normalised
-against the digitiser's reported range, optionally rotated/flipped, then scaled
-to the configured screen size. Every threshold below is therefore in pixels and
-means the same thing regardless of digitiser resolution.
+methods on an output sink, so the interesting half of the daemon is testable
+without a touchscreen (see ``test_engine.py``).
 
 Gesture vocabulary
 ------------------
-1 finger               -> forwarded to a cloned virtual touchscreen (unchanged
-                          tap / drag / scroll / long-press behaviour)
-1 finger + 2nd tap     -> right click at the first finger
-2 fingers apart/together -> zoom (KWin magnifier, or Ctrl+wheel)
-2 fingers dragged      -> relative cursor movement (trackpad style)
-2 fingers + 3rd finger -> left mouse button: tap to click, hold to drag
-4 fingers held         -> toggle bypass (release the touchscreen entirely)
+1 finger drag          -> move the pointer
+1 finger tap           -> left click at the pointer
+1 finger tap, then hold and drag -> click and drag (text selection, moving
+                          windows, sliders)
+2 finger drag          -> scroll
+2 finger pinch         -> zoom
+2 finger tap           -> right click at the pointer
+4 fingers held         -> toggle bypass (hand the touchscreen back to the OS)
+
+Coordinate handling
+-------------------
+Raw device coordinates are normalised against the digitiser's range, optionally
+rotated/flipped, then scaled to the configured screen size, so every threshold
+below is in screen pixels and means the same thing on any panel.
 """
 
 import math
 
 # States
 IDLE = "idle"
-PENDING = "pending"  # one finger down, not yet committed to anything
-PASSTHRU = "passthru"  # one finger being mirrored to the virtual touchscreen
-ARMED = "armed"  # second finger just landed; may become a right click
-GESTURE = "gesture"  # two-finger cursor / zoom mode
-DEAD = "dead"  # gesture consumed; ignore until every finger lifts
+ONE = "one"  # a single finger is down: moving the pointer
+DRAG = "drag"  # tap-then-hold: pointer moves with the button held
+TWO = "two"  # two fingers: scroll or zoom
+DEAD = "dead"  # gesture finished; ignore until every finger lifts
 BYPASS = "bypass"  # daemon is passive, real touchscreen is ungrabbed
 
-MODE_MOVE = "move"
+MODE_SCROLL = "scroll"
 MODE_ZOOM = "zoom"
 
 
@@ -48,23 +53,21 @@ class Config:
         self.invert_x = False
         self.invert_y = False
 
-        # Single finger.
+        # Pointer.
+        self.cursor_speed = 1.6  # finger travel -> pointer travel multiplier
+        self.move_slop = 10  # travel before a touch counts as a move
+
+        # Taps.
         self.tap_ms = 250  # max duration of a tap
         self.tap_slop = 16  # max travel for a tap
-        self.move_slop = 14  # travel that commits a finger to a drag
-        self.hold_handoff_ms = 600  # stationary hold handed to the compositor
+        self.double_tap_ms = 320  # window to start a drag after a tap
 
         # Two finger.
-        self.mode_lock_px = 18  # displacement needed to lock zoom vs move
+        self.mode_lock_px = 18  # displacement needed to lock scroll vs zoom
         self.mode_lock_ms = 60  # evidence window before committing to a mode
-        # "absolute" puts the pointer at the midpoint of your two fingers, so
-        # you can see it and the magnifier zooms where you are pinching.
-        # "relative" nudges it from wherever it already is, trackpad style,
-        # which gives finer control but is subject to pointer acceleration and
-        # leaves the cursor somewhere else entirely until you find it.
-        self.cursor_mode = "absolute"
-        self.cursor_speed = 1.4  # relative-mode motion multiplier
+        self.scroll_step_px = 34  # finger travel per scroll notch
         self.zoom_step_px = 55  # finger separation per zoom step
+        self.natural_scroll = True  # content follows the fingers
         # "desktop" drives KWin's Zoom effect (Meta +/-) and magnifies the whole
         # screen, panels and all. "app" sends Ctrl+wheel, which browsers and
         # editors treat as their own zoom but the bare desktop ignores.
@@ -74,10 +77,11 @@ class Config:
         self.bypass_fingers = 4
         self.bypass_hold_ms = 1500
 
+        self.enable_pointer = True
+        self.enable_click = True
         self.enable_right_click = True
-        self.enable_cursor_drag = True
+        self.enable_scroll = True
         self.enable_zoom = True
-        self.enable_click_at_cursor = True
 
         for key, value in kw.items():
             if not hasattr(self, key):
@@ -117,24 +121,25 @@ class Engine:
         self._raw = {}  # slot -> [x, y] raw device coords
         self._pending_down = {}
         self._pending_up = set()
-        self._lifted = {}  # slots that went up this frame, for tap inspection
+        self._lifted = {}
 
         self.primary = None
-        self.second = None
-        self._armed_at = 0.0
-        self._third = None
-        self._third_at = 0.0
+        self._moved = False
+        self._last_x = self._last_y = 0.0
+        self._rem_x = self._rem_y = 0.0
         self._button_down = False
-        self._gesture_slots = []
-        self._bypass_since = None
-        self._bypass_latched = False
-        self._gesture_at = 0.0
+        self._last_tap_at = None
 
+        self._two_slots = []
+        self._two_at = 0.0
         self._mode = None
         self._last_cx = self._last_cy = self._last_spread = None
         self._start_cx = self._start_cy = self._start_spread = None
+        self._scroll_acc_x = self._scroll_acc_y = 0.0
         self._zoom_acc = 0.0
-        self._rem_x = self._rem_y = 0.0
+
+        self._bypass_since = None
+        self._bypass_latched = False
 
     # ------------------------------------------------------------ coordinates
     def to_screen(self, rx, ry):
@@ -184,7 +189,6 @@ class Engine:
             self._frame(now)
 
     def _commit(self, now):
-        """Apply this frame's slot changes; return (new slots, lifted slots)."""
         downs, ups = [], []
 
         for slot in list(self._pending_up):
@@ -192,9 +196,8 @@ class Engine:
             if finger is not None:
                 self._lifted[slot] = finger
                 ups.append(slot)
-            # Drop the cached coordinates too: the kernel reuses slot numbers,
-            # and a new finger must not inherit the old one's position if its
-            # own position lands in a later frame than its tracking id.
+            # The kernel reuses slot numbers; a new finger must not inherit the
+            # old one's coordinates if its position lands in a later frame.
             self._raw.pop(slot, None)
         self._pending_up.clear()
 
@@ -223,9 +226,6 @@ class Engine:
         downs, ups = self._commit(now)
         count = len(self.fingers)
 
-        # Bypass toggle is checked in every state so it can always rescue you.
-        # It latches after firing: keeping the fingers down must not flip it
-        # back and forth once per hold interval.
         if count >= self.cfg.bypass_fingers:
             if self._bypass_since is None and not self._bypass_latched:
                 self._bypass_since = now
@@ -246,127 +246,109 @@ class Engine:
             self._lifted.clear()
             return
 
+        # A second finger always wins: hand over to the two-finger gestures.
+        if count >= 2 and self.state in (IDLE, ONE, DRAG):
+            self._begin_two(now)
+            self._lifted.clear()
+            return
+
         if self.state == IDLE:
             if downs:
-                self._begin_primary(now)
-                if len(self.fingers) >= 2:
-                    self._begin_gesture(now)
-        elif self.state == PENDING:
-            self._frame_pending(now, ups)
-        elif self.state == PASSTHRU:
-            self._frame_passthru(now, ups)
-        elif self.state == ARMED:
-            self._frame_armed(now, downs, ups)
-        elif self.state == GESTURE:
-            self._frame_gesture(now, downs, ups)
+                self._begin_one(now)
+        elif self.state in (ONE, DRAG):
+            self._frame_one(now, ups)
+        elif self.state == TWO:
+            self._frame_two(now, ups)
 
         self._lifted.clear()
 
-    def _begin_primary(self, now):
-        first = self._ordered()[0]
-        self.primary = first.slot
-        self.state = PENDING
-
-    def _frame_pending(self, now, ups):
-        if self.primary in ups:
-            finger = self._lifted[self.primary]
-            if (
-                (now - finger.t_down) * 1000 <= self.cfg.tap_ms
-                and finger.travel <= self.cfg.tap_slop
-            ):
-                self.out.touch_tap(finger.sx, finger.sy)
-            self.state = IDLE if not self.fingers else DEAD
-            return
-
-        if len(self.fingers) >= 2:
-            self.state = ARMED
-            self._armed_at = now
-            others = [f for f in self._ordered() if f.slot != self.primary]
-            self.second = others[0].slot if others else None
-            if self.second is None or len(self.fingers) > 2:
-                self._begin_gesture(now)
-            return
-
-        finger = self.fingers[self.primary]
-        if finger.travel > self.cfg.move_slop:
-            self.out.touch_down(finger.sx, finger.sy)
-            self.out.touch_move(finger.x, finger.y)
-            self.state = PASSTHRU
-
-    def _frame_passthru(self, now, ups):
-        if self.primary in ups:
-            self.out.touch_up()
-            self.state = IDLE if not self.fingers else DEAD
-            return
-        if len(self.fingers) >= 2:
-            # The compositor already owns this touch; end it cleanly before
-            # switching to gesture mode.
-            self.out.touch_up()
-            self._begin_gesture(now)
-            return
-        finger = self.fingers[self.primary]
-        self.out.touch_move(finger.x, finger.y)
-
-    def _frame_armed(self, now, downs, ups):
-        if self.primary in ups:
-            self.state = DEAD if self.fingers else IDLE
-            return
-
-        if self.second in ups:
-            finger = self._lifted[self.second]
-            is_tap = (
-                (now - finger.t_down) * 1000 <= self.cfg.tap_ms
-                and finger.travel <= self.cfg.tap_slop
-            )
-            if is_tap and self.cfg.enable_right_click:
-                anchor = self.fingers.get(self.primary)
-                if anchor is not None:
-                    self.out.right_click_at(anchor.x, anchor.y)
-            self.state = DEAD if self.fingers else IDLE
-            return
-
-        if downs or len(self.fingers) > 2:
-            self._begin_gesture(now)
-            return
-
-        if (now - self._armed_at) * 1000 > self.cfg.tap_ms:
-            self._begin_gesture(now)
-            return
-
-        moved = max(f.travel for f in self.fingers.values())
-        if moved > self.cfg.move_slop:
-            self._begin_gesture(now)
-
-    def _release_button(self):
-        if self._button_down:
-            self._button_down = False
-            self.out.button_up()
-
-    def _end_gesture(self):
-        self._release_button()
-        self.out.zoom_end()
-        self._gesture_slots = []
-        self._third = None
-        self.state = DEAD if self.fingers else IDLE
-
-    def _begin_gesture(self, now):
-        self.state = GESTURE
-        self._gesture_at = now
-        self._gesture_slots = [f.slot for f in self._ordered()[:2]]
-        self._mode = None
-        self._zoom_acc = 0.0
+    # ------------------------------------------------------------- one finger
+    def _begin_one(self, now):
+        finger = self._ordered()[0]
+        self.primary = finger.slot
+        self._last_x, self._last_y = finger.x, finger.y
         self._rem_x = self._rem_y = 0.0
+
+        # A finger landing just after a tap is the start of a drag: press the
+        # button now and hold it until the finger lifts.
+        recent_tap = (
+            self._last_tap_at is not None
+            and (now - self._last_tap_at) * 1000 <= self.cfg.double_tap_ms
+        )
+        self._last_tap_at = None
+        if recent_tap and self.cfg.enable_click:
+            self.state = DRAG
+            self._moved = True  # a drag should track from the first pixel
+            self._button_down = True
+            self.out.button_down()
+        else:
+            self.state = ONE
+            self._moved = False
+
+    def _frame_one(self, now, ups):
+        if self.primary in ups:
+            lifted = self._lifted.get(self.primary)
+            if self.state == DRAG:
+                self._release_button()
+            elif (
+                lifted is not None
+                and self.cfg.enable_click
+                and not self._moved
+                and (now - lifted.t_down) * 1000 <= self.cfg.tap_ms
+                and lifted.travel <= self.cfg.tap_slop
+            ):
+                self.out.click()
+                self._last_tap_at = now
+            self.state = IDLE if not self.fingers else DEAD
+            return
+
+        finger = self.fingers.get(self.primary)
+        if finger is None:
+            return
+
+        dx = finger.x - self._last_x
+        dy = finger.y - self._last_y
+        self._last_x, self._last_y = finger.x, finger.y
+
+        if not self._moved:
+            if finger.travel <= self.cfg.move_slop:
+                return
+            self._moved = True
+            # Replay the travel spent deciding, so the pointer does not lag
+            # behind the finger by the slop distance on every stroke.
+            dx = finger.x - finger.sx
+            dy = finger.y - finger.sy
+
+        if self.cfg.enable_pointer:
+            self._emit_motion(dx, dy)
+
+    def _emit_motion(self, dx, dy):
+        fx = dx * self.cfg.cursor_speed + self._rem_x
+        fy = dy * self.cfg.cursor_speed + self._rem_y
+        ix, iy = int(fx), int(fy)
+        self._rem_x, self._rem_y = fx - ix, fy - iy
+        if ix or iy:
+            self.out.move_rel(ix, iy)
+
+    # ------------------------------------------------------------ two fingers
+    def _begin_two(self, now):
+        self._release_button()
+        self.state = TWO
+        self._two_at = now
+        self._two_slots = [f.slot for f in self._ordered()[:2]]
+        self._mode = None
+        self._scroll_acc_x = self._scroll_acc_y = 0.0
+        self._zoom_acc = 0.0
         self._last_cx = self._last_cy = self._last_spread = None
-        self._third = None
-        sample = self._sample_gesture()
+        sample = self._sample()
         if sample is not None:
             self._start_cx, self._start_cy, self._start_spread = sample
 
-    def _sample_gesture(self):
-        if len(self._gesture_slots) < 2:
+    def _sample(self):
+        if len(self._two_slots) < 2:
             return None
-        a = self.fingers.get(self._gesture_slots[0])
-        b = self.fingers.get(self._gesture_slots[1])
+        a = self.fingers.get(self._two_slots[0])
+        b = self.fingers.get(self._two_slots[1])
         if a is None or b is None:
             return None
         cx, cy = (a.x + b.x) / 2.0, (a.y + b.y) / 2.0
@@ -374,102 +356,98 @@ class Engine:
         self._last_cx, self._last_cy, self._last_spread = cx, cy, spread
         return cx, cy, spread
 
-    def _frame_gesture(self, now, downs, ups):
-        # The third finger is the left mouse button: down is press, up is
-        # release. A quick tap therefore clicks, and holding it while the other
-        # two fingers move drags -- which is what makes text selection, window
-        # dragging and drag-and-drop possible with the cursor at all.
-        primaries = set(self._gesture_slots)
-        for slot in downs:
-            if slot not in primaries and self._third is None:
-                self._third = slot
-                self._third_at = now
-                if self.cfg.enable_click_at_cursor:
-                    self._button_down = True
-                    self.out.button_down()
-        if self._third is not None and self._third in ups:
-            self._release_button()
-            self._third = None
-
-        # End the gesture if either finger it started with is gone. Letting a
-        # third finger silently take over as a "primary" would teleport the
-        # cursor, because the centroid would jump to a different pair.
-        if any(slot not in self.fingers for slot in self._gesture_slots):
-            self._end_gesture()
-            return
-
-        if len(self.fingers) < 2:
-            self._end_gesture()
+    def _frame_two(self, now, ups):
+        if any(slot not in self.fingers for slot in self._two_slots):
+            # Both fingers down briefly, barely moved, never resolved into a
+            # scroll or a zoom: that is a two-finger tap -> right click.
+            quick = (now - self._two_at) * 1000 <= self.cfg.tap_ms
+            still = True
+            for slot in self._two_slots:
+                # One finger may still be down when the other lifts; check both
+                # wherever they now live.
+                finger = self.fingers.get(slot) or self._lifted.get(slot)
+                if finger is not None and finger.travel > self.cfg.tap_slop:
+                    still = False
+            if self._mode is None and quick and still and self.cfg.enable_right_click:
+                self.out.right_click()
+            self._end_two()
             return
 
         previous = (self._last_cx, self._last_cy, self._last_spread)
-        current = self._sample_gesture()
+        current = self._sample()
         if current is None or previous[0] is None:
             return
         if self._start_cx is None:
             self._start_cx, self._start_cy, self._start_spread = current
             return
+
         dcx = current[0] - previous[0]
         dcy = current[1] - previous[1]
         dspread = current[2] - previous[2]
 
-        # In absolute mode the pointer simply follows the midpoint of the two
-        # fingers, from the very first frame and regardless of which mode we
-        # settle into. That makes the cursor visibly track your hand instead of
-        # creeping from wherever it was, and it means the magnifier zooms where
-        # you are pinching rather than at a stale pointer position.
-        absolute = self.cfg.cursor_mode == "absolute"
-        if absolute and self.cfg.enable_cursor_drag:
-            self.out.move_abs(current[0], current[1])
-
         if self._mode is None:
-            # Decide on *net displacement since the gesture began*, not on the
-            # per-frame path length, so sensor jitter cancels instead of piling
-            # up. And wait out a short evidence window first: a single frame can
-            # catch the two fingers momentarily out of sync (panels that report
-            # one slot per frame swing the separation by a whole step), which
-            # would otherwise mislock a straight drag into zoom.
-            if (now - self._gesture_at) * 1000 < self.cfg.mode_lock_ms:
+            if (now - self._two_at) * 1000 < self.cfg.mode_lock_ms:
                 return
+            # Decide on net displacement since the gesture began, not per-frame
+            # path length: jitter cancels instead of accumulating, and a panel
+            # that reports one slot per frame cannot swing the verdict.
             moved = math.hypot(
                 current[0] - self._start_cx, current[1] - self._start_cy
             )
             zoomed = abs(current[2] - self._start_spread)
             if max(moved, zoomed) < self.cfg.mode_lock_px:
                 return
-            self._mode = MODE_ZOOM if zoomed > moved else MODE_MOVE
-            # Nothing was emitted while we were deciding. Replay the whole
-            # displacement so the gesture has no dead zone at its start.
+            self._mode = MODE_ZOOM if zoomed > moved else MODE_SCROLL
+            # Nothing was emitted while deciding; replay it so the gesture has
+            # no dead zone at its start.
             dcx = current[0] - self._start_cx
             dcy = current[1] - self._start_cy
             dspread = current[2] - self._start_spread
 
-        if self._mode == MODE_MOVE:
-            if not self.cfg.enable_cursor_drag or absolute:
-                return  # absolute mode already placed the pointer above
-            fx = dcx * self.cfg.cursor_speed + self._rem_x
-            fy = dcy * self.cfg.cursor_speed + self._rem_y
-            ix, iy = int(fx), int(fy)
-            self._rem_x, self._rem_y = fx - ix, fy - iy
-            if ix or iy:
-                self.out.move_rel(ix, iy)
+        if self._mode == MODE_SCROLL:
+            if not self.cfg.enable_scroll:
+                return
+            self._emit_scroll(dcx, dcy)
         else:
             if not self.cfg.enable_zoom:
                 return
-            if not absolute:
-                # KWin's magnifier centres on the pointer, so put the pointer
-                # between the fingers first. Without this the zoom lands
-                # wherever the cursor was last left -- the same spot every
-                # time, no matter where you actually pinch.
-                self.out.move_abs(current[0], current[1])
             self._zoom_acc += dspread
-            step = self.cfg.zoom_step_px
-            notches = int(self._zoom_acc / step)
+            notches = int(self._zoom_acc / self.cfg.zoom_step_px)
             if notches:
-                self._zoom_acc -= notches * step
+                self._zoom_acc -= notches * self.cfg.zoom_step_px
                 self.out.zoom(notches)
 
-    # ----------------------------------------------------------------- timers
+    def _emit_scroll(self, dcx, dcy):
+        step = self.cfg.scroll_step_px
+        self._scroll_acc_x += dcx
+        self._scroll_acc_y += dcy
+        horizontal = int(self._scroll_acc_x / step)
+        vertical = int(self._scroll_acc_y / step)
+        if horizontal:
+            self._scroll_acc_x -= horizontal * step
+        if vertical:
+            self._scroll_acc_y -= vertical * step
+        if not (horizontal or vertical):
+            return
+        if self.cfg.natural_scroll:
+            # Content follows the fingers: drag down, the page comes down.
+            self.out.scroll(-horizontal, vertical)
+        else:
+            self.out.scroll(horizontal, -vertical)
+
+    def _end_two(self):
+        self.out.zoom_end()
+        self._two_slots = []
+        self._mode = None
+        self.state = DEAD if self.fingers else IDLE
+
+    # ----------------------------------------------------------------- shared
+    def _release_button(self):
+        if self._button_down:
+            self._button_down = False
+            self.out.button_up()
+
+    # ----------------------------------------------------------------- bypass
     def _check_bypass(self, now):
         if self._bypass_since is None:
             return False
@@ -481,45 +459,21 @@ class Engine:
             self.out.set_bypass(False)
             self.state = DEAD
         else:
-            self._reset_outputs()
+            self._release_button()
+            self.out.zoom_end()
             self.out.set_bypass(True)
             self.state = BYPASS
         return True
 
-    def _reset_outputs(self):
-        if self.state == PASSTHRU:
-            self.out.touch_up()
-        self._release_button()
-        self.out.zoom_end()
-
     def tick(self, now):
         """Fire time-based transitions. Call regularly, even without events."""
-        if self._check_bypass(now):
-            return
-        if self.state == PENDING:
-            finger = self.fingers.get(self.primary)
-            if finger is None:
-                return
-            if (now - finger.t_down) * 1000 >= self.cfg.hold_handoff_ms:
-                self.out.touch_down(finger.sx, finger.sy)
-                if (finger.x, finger.y) != (finger.sx, finger.sy):
-                    self.out.touch_move(finger.x, finger.y)
-                self.state = PASSTHRU
-        elif self.state == ARMED:
-            if (now - self._armed_at) * 1000 > self.cfg.tap_ms:
-                self._begin_gesture(now)
+        self._check_bypass(now)
 
     def next_deadline(self, now):
         """Seconds until :meth:`tick` next has work, or None."""
-        deadlines = []
-        if self.state == PENDING:
-            finger = self.fingers.get(self.primary)
-            if finger is not None:
-                deadlines.append(finger.t_down + self.cfg.hold_handoff_ms / 1000.0)
-        elif self.state == ARMED:
-            deadlines.append(self._armed_at + self.cfg.tap_ms / 1000.0)
-        if self._bypass_since is not None:
-            deadlines.append(self._bypass_since + self.cfg.bypass_hold_ms / 1000.0)
-        if not deadlines:
+        if self._bypass_since is None:
             return None
-        return max(0.0, min(deadlines) - now)
+        return max(
+            0.0,
+            self._bypass_since + self.cfg.bypass_hold_ms / 1000.0 - now,
+        )

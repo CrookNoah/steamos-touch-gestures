@@ -113,42 +113,43 @@ if [ ! -f "$CONFIG" ]; then
 # steamos-touch-gestures configuration.
 # Restart after editing:  systemctl --user restart steamos-touch-gestures
 #
+# The touchscreen behaves as a TRACKPAD: your finger moves a pointer rather
+# than pressing what is underneath it, and you click where the pointer is.
+
 # Screen size is auto-detected from DRM; uncomment to override.
 # screen_width  = 1920
 # screen_height = 1080
 
-# If the cursor moves along the wrong axis or mirrored, fix it here.
+# If the pointer moves along the wrong axis or mirrored, fix it here.
 # Check your values with:  steamos-touch-gestures --calibrate
 # rotation = 0        # 0, 90, 180 or 270
 # invert_x = false
 # invert_y = false
 
-# --- zoom -------------------------------------------------------------------
-# zoom_mode = desktop
-#   desktop = magnify the whole screen via KWin's Zoom effect (Meta +/-).
-#             Works everywhere, including the desktop and panels.
-#   app     = send Ctrl+wheel. Browsers, editors and file managers zoom
-#             their own content; the bare desktop ignores it.
+# --- pointer ----------------------------------------------------------------
+# cursor_speed = 1.6      # finger travel -> pointer travel. Raise to move
+#                         # further with less finger movement.
+# move_slop    = 10       # px of travel before a touch counts as a move
 
-# --- cursor -----------------------------------------------------------------
-# cursor_mode = absolute
-#   absolute = the pointer sits at the midpoint of your two fingers. You can
-#              see where it is, and pinch-zoom magnifies where you pinch.
-#   relative = trackpad style, nudged from wherever it already is. Finer
-#              control, but subject to pointer acceleration.
+# --- taps -------------------------------------------------------------------
+# tap_ms        = 250     # max duration of a tap
+# tap_slop      = 16      # max travel for a tap
+# double_tap_ms = 320     # window to start a drag after a tap
 
-# --- feel -------------------------------------------------------------------
-# cursor_speed     = 1.4    # two-finger cursor sensitivity (relative mode only)
-# zoom_step_px     = 55     # finger separation per zoom step (lower = faster)
-# hold_handoff_ms  = 600    # stationary hold before the compositor takes over
-# tap_ms           = 250    # how quick the second-finger tap must be
-# move_slop        = 14     # px of travel before a touch counts as a drag
+# --- scroll and zoom --------------------------------------------------------
+# scroll_step_px = 34     # two-finger travel per scroll notch
+# natural_scroll = true   # content follows your fingers
+# zoom_step_px   = 55     # finger separation per zoom step (lower = faster)
+# zoom_mode      = desktop
+#   desktop = magnify the whole screen via KWin's Zoom effect (Meta +/-)
+#   app     = send Ctrl+wheel, which browsers and editors zoom themselves
 
 # --- turn individual gestures off -------------------------------------------
-# enable_right_click     = true   # hold + tap  -> right click
-# enable_zoom            = true   # pinch       -> zoom
-# enable_cursor_drag     = true   # two fingers -> move the cursor
-# enable_click_at_cursor = true   # third finger -> left button (tap=click, hold=drag)
+# enable_pointer     = true   # one finger drag -> move the pointer
+# enable_click       = true   # one finger tap  -> left click
+# enable_right_click = true   # two finger tap  -> right click
+# enable_scroll      = true   # two finger drag -> scroll
+# enable_zoom        = true   # two finger pinch -> zoom
 
 # --- panic switch -----------------------------------------------------------
 # bypass_fingers  = 4       # hold this many fingers...
@@ -229,13 +230,14 @@ fi
 
 cat <<EOF
 
-  Gestures
-    one finger .................. unchanged (tap, drag, scroll, long-press)
-    hold one finger + tap ....... right click / context menu
-    two fingers pinch ........... zoom the whole desktop (KWin magnifier)
-    two fingers drag ............ move the mouse cursor
-    two fingers + third finger .. left button: tap = click, hold = drag
-    four fingers held 1.5s ...... panic switch: disable/enable gestures
+  Gestures (the screen is a trackpad now)
+    one finger drag ............. move the pointer
+    one finger tap .............. left click
+    tap, then hold and drag ..... click and drag (select text, move windows)
+    two finger drag ............. scroll
+    two finger pinch ............ zoom the whole desktop (KWin magnifier)
+    two finger tap .............. right click
+    four fingers held 1.5s ...... panic switch: back to normal touch
 
   Nothing happening?   $CMD --doctor
   Watch it live ....   $CMD --debug

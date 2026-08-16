@@ -1,8 +1,13 @@
 # SteamOS Touch Gestures
 
-Touchscreen gestures for **SteamOS Desktop Mode** on handhelds like the ROG Ally.
-Adds pinch-to-zoom, a trackpad-style draggable mouse cursor, and a hold-and-tap
-right click for copy/paste menus — without touching the immutable system image.
+Turns the touchscreen on a SteamOS handheld into a **trackpad**, the way Chrome
+Remote Desktop's trackpad mode works. Your finger moves a pointer instead of
+pressing whatever is underneath it, and you click where the pointer is — which
+is what makes a desktop usable on a small screen, since you can land on a
+16-pixel window control that a fingertip could never hit accurately.
+
+Pointer, click, click-and-drag, scroll, pinch-to-zoom and right click, all
+without touching the immutable system image.
 
 Deliberately does **not** run in Gaming Mode / Big Picture, where gamescope and
 Steam Input already own the touchscreen.
@@ -73,10 +78,11 @@ Two results are easy to misread, so to be explicit:
 
 Open a text editor or Firefox, then:
 
-- **Pinch** two fingers apart — the whole screen should magnify.
-- **Hold one finger and tap with another** — a right-click menu should appear
-  at the holding finger.
-- **Drag two fingers** — the mouse cursor should move.
+- **Drag one finger** — the mouse pointer should move with it.
+- **Tap once** — it should click wherever the pointer is.
+- **Drag two fingers** — the page should scroll.
+- **Pinch two fingers apart** — the whole screen should magnify.
+- **Tap with two fingers** — a right-click menu should appear.
 
 If any of these do nothing, go to
 [Installed, but nothing happens](#installed-but-nothing-happens) below.
@@ -110,34 +116,24 @@ re-download with the update command above and run `./uninstall.sh` from there.
 
 | Gesture | Result |
 | --- | --- |
-| One finger | Unchanged — tap, drag, flick-scroll, text selection, long-press |
-| Hold one finger, tap with another | **Right click** at the holding finger |
-| Two fingers, pinch apart / together | **Zoom the whole desktop** (KWin magnifier) |
-| Two fingers, drag | **Move the mouse cursor**, trackpad style |
-| Two fingers down, tap with a third | **Left click** at the cursor |
-| Two fingers down, *hold* a third | **Click and drag** — select text, drag windows |
-| Four fingers held 1.5s | Panic switch — disable/re-enable all gestures |
+| One finger, drag | **Move the pointer** |
+| One finger, tap | **Left click** at the pointer |
+| Tap, then put the finger back down and drag | **Click and drag** — select text, move windows, drag sliders |
+| Two fingers, drag | **Scroll** |
+| Two fingers, pinch | **Zoom the whole desktop** (KWin magnifier) |
+| Two fingers, tap | **Right click** at the pointer |
+| Four fingers held 1.5s | Panic switch — hand the touchscreen back to the OS |
 
-Two notes on the design:
+**The screen is a trackpad, not a touchscreen.** While the daemon is running,
+touches never reach the compositor — tapping a button does not press the button
+under your finger, it clicks wherever the pointer is. That is the whole point:
+direct touch cannot hit small desktop targets, and a pointer can. If you want
+plain touch back for a moment, hold four fingers on the screen for 1.5 seconds.
 
-**Single-finger input is preserved, not replaced.** The daemon takes exclusive
-control of the digitiser and republishes single-finger touches through a clone
-of the real device, so everything you already do with one finger keeps working
-exactly as before, including whatever long-press behaviour your apps have.
-
-**The cursor sits between your two fingers.** Wherever you put them, that is
-where the pointer goes, and it tracks them as you move. This is deliberate: you
-can always see where the pointer is, and because KWin's magnifier centres on the
-pointer, pinching zooms *where you are pinching* rather than at some stale spot
-the cursor was left in. Set `cursor_mode = relative` for trackpad-style nudging
-instead, which gives finer control at the cost of having to find the cursor
-first.
-
-**The third finger is the left mouse button**, not a click shortcut. Putting it
-down presses the button and lifting it releases, so a quick tap is a click and
-holding it while the other two fingers move is a drag. Without the hold half you
-could point at things but never select text, drag a window by its titlebar, move
-a slider, or drag and drop — which would make the cursor mostly decorative.
+**Click-and-drag is a tap followed by a press.** Tap once, then put the finger
+straight back down and move it: the button stays held until you lift. Without
+this you could point and click but never select text, drag a window by its
+titlebar, or move a slider.
 
 ## Configuration
 
@@ -152,19 +148,24 @@ systemctl --user restart steamos-touch-gestures
 | `screen_width`, `screen_height` | auto | Display size; auto-detected from DRM |
 | `rotation` | `0` | `0`/`90`/`180`/`270` if the digitiser is rotated vs the panel |
 | `invert_x`, `invert_y` | `false` | Mirror an axis |
-| `cursor_mode` | `absolute` | `absolute` = pointer sits between your fingers; `relative` = trackpad style |
-| `cursor_speed` | `1.4` | Two-finger cursor sensitivity (`relative` mode only) |
-| `zoom_mode` | `desktop` | `desktop` = magnify everything via KWin; `app` = Ctrl+wheel |
+| `cursor_speed` | `1.6` | Finger travel → pointer travel. **The main knob to tune.** |
+| `move_slop` | `10` | Pixels of travel before a touch counts as a move |
+| `tap_ms` / `tap_slop` | `250` / `16` | What still counts as a tap |
+| `double_tap_ms` | `320` | Window to start a drag after a tap |
+| `scroll_step_px` | `34` | Two-finger travel per scroll notch |
+| `natural_scroll` | `true` | Content follows your fingers |
 | `zoom_step_px` | `55` | Finger separation per zoom step; lower zooms faster |
-| `hold_handoff_ms` | `600` | How long a stationary finger waits before the compositor takes over |
-| `tap_ms` | `250` | How quick the second-finger tap must be to count |
-| `move_slop` | `14` | Pixels of travel before a touch counts as a drag |
-| `mode_lock_px` / `mode_lock_ms` | `18` / `60` | Evidence needed to commit to zoom vs cursor-move |
-| `enable_right_click` | `true` | Hold + tap |
-| `enable_zoom` | `true` | Pinch |
-| `enable_cursor_drag` | `true` | Two-finger cursor |
-| `enable_click_at_cursor` | `true` | Third finger = left mouse button |
+| `zoom_mode` | `desktop` | `desktop` = magnify everything via KWin; `app` = Ctrl+wheel |
+| `mode_lock_px` / `mode_lock_ms` | `18` / `60` | Evidence needed to commit to scroll vs zoom |
+| `enable_pointer` | `true` | One-finger drag |
+| `enable_click` | `true` | One-finger tap |
+| `enable_right_click` | `true` | Two-finger tap |
+| `enable_scroll` | `true` | Two-finger drag |
+| `enable_zoom` | `true` | Two-finger pinch |
 | `bypass_fingers` / `bypass_hold_ms` | `4` / `1500` | Panic switch |
+
+If the pointer feels too slow or too fast, `cursor_speed` is the setting to
+change; everything else can stay at its default.
 
 ## Installed, but nothing happens
 
@@ -279,15 +280,9 @@ the touch stream. This daemon does that in userspace:
 1. Opens the digitiser's `/dev/input/eventN` and takes an exclusive `EVIOCGRAB`,
    so the compositor no longer sees raw touches.
 2. Runs the multi-touch slot stream through a gesture state machine.
-3. Emits the results through three `/dev/uinput` devices:
-   - a **clone of the real touchscreen** for single-finger pass-through (it
-     reuses the real device's name and USB ids, so any udev/hwdb calibration
-     quirk that matches the panel matches the clone too),
-   - a **relative pointer** for cursor dragging and the zoom key chords,
-   - an **absolute pointer** used only to place the cursor under your finger
-     before a synthetic right click. Under Wayland a touch event does not move
-     the pointer, so a right click would otherwise land wherever the cursor
-     happened to be sitting.
+3. Emits the results through one `/dev/uinput` device:
+   - a single **relative pointer**, carrying motion, buttons, wheel and the
+     zoom key chords.
 
 Because injection happens at the kernel level, this works under Wayland —
 unlike `touchegg` and other X11-era tools that rely on XTest.
