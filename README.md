@@ -21,8 +21,9 @@ without a keyboard:
 - **Hold three fingers on the screen for one second.** Normal touch comes back
   immediately and the keyboard works. Three fingers again to return to trackpad
   mode.
-- **Application menu → "Touch Gestures: On/Off".** Click it. This one persists
-  across reboots.
+- **Tap the "Touch Gestures: On/Off" icon on your desktop.** This one persists
+  across reboots. It is also in the launcher menu — the button at the
+  bottom-left of the taskbar — under Settings.
 
 The same applies to anything else that wants real touch. The panic switch is
 the intended tool, not a workaround.
@@ -147,8 +148,8 @@ direct touch cannot hit small desktop targets, and a pointer can.
 The cost is that anything expecting real touch stops working, and the Steam
 on-screen keyboard is the one that will bite you: it is touch input, so you
 cannot type on it through a trackpad. Hold three fingers for a second to get
-normal touch back, or click "Touch Gestures: On/Off" in the application menu
-to switch off for good.
+normal touch back, or tap the "Touch Gestures: On/Off" icon on your desktop to
+switch off for good.
 
 **Click-and-drag is a tap followed by a press.** Tap once, then put the finger
 straight back down and move it: the button stays held until you lift. Without

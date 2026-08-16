@@ -219,6 +219,19 @@ EOF
 chmod +x "$DESKTOP_DIR/$APP_NAME.desktop"
 update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
 
+# And straight on the desktop. This is the switch you reach for when you
+# cannot type, so it must be visible, not buried in a menu category.
+DESKTOP_HOME="$(xdg-user-dir DESKTOP 2>/dev/null || true)"
+[ -n "$DESKTOP_HOME" ] || DESKTOP_HOME="$HOME/Desktop"
+if [ -d "$DESKTOP_HOME" ]; then
+    cp "$DESKTOP_DIR/$APP_NAME.desktop" "$DESKTOP_HOME/$APP_NAME.desktop"
+    chmod +x "$DESKTOP_HOME/$APP_NAME.desktop"
+    # Plasma will not run a .desktop file it does not consider trusted.
+    kwriteconfig6 --file "$DESKTOP_HOME/$APP_NAME.desktop" \
+        --group "Desktop Entry" --key "X-KDE-AuthorizeAction" "shell_access" 2>/dev/null || true
+    say "Desktop icon: \"Touch Gestures: On/Off\""
+fi
+
 # --------------------------------------------------------------------- verify
 say "Checking hardware access"
 DETECTED="$("$LAUNCHER" --list 2>/dev/null | grep TOUCHSCREEN || true)"
@@ -263,8 +276,8 @@ cat <<EOF
     two finger tap .............. right click
     three fingers held 1s ....... panic switch: back to normal touch
 
-  Can't type?          Hold THREE fingers for 1 second, or click
-                       "Touch Gestures: On/Off" in the application menu.
+  Can't type?          Hold THREE fingers for 1 second, or tap the
+                       "Touch Gestures: On/Off" icon on your DESKTOP.
   Nothing happening?   $CMD --doctor
   Watch it live ....   $CMD --debug
   Config ..........    $CONFIG
