@@ -123,6 +123,13 @@ if [ ! -f "$CONFIG" ]; then
 # invert_x = false
 # invert_y = false
 
+# --- zoom -------------------------------------------------------------------
+# zoom_mode = desktop
+#   desktop = magnify the whole screen via KWin's Zoom effect (Meta +/-).
+#             Works everywhere, including the desktop and panels.
+#   app     = send Ctrl+wheel. Browsers, editors and file managers zoom
+#             their own content; the bare desktop ignores it.
+
 # --- feel -------------------------------------------------------------------
 # cursor_speed     = 1.4    # two-finger cursor sensitivity
 # zoom_step_px     = 55     # finger separation per zoom step (lower = faster)
@@ -132,7 +139,7 @@ if [ ! -f "$CONFIG" ]; then
 
 # --- turn individual gestures off -------------------------------------------
 # enable_right_click     = true   # hold + tap  -> right click
-# enable_zoom            = true   # pinch       -> Ctrl+wheel zoom
+# enable_zoom            = true   # pinch       -> zoom
 # enable_cursor_drag     = true   # two fingers -> move the cursor
 # enable_click_at_cursor = true   # third-finger tap -> left click
 
@@ -218,7 +225,7 @@ cat <<EOF
   Gestures
     one finger .................. unchanged (tap, drag, scroll, long-press)
     hold one finger + tap ....... right click / context menu
-    two fingers pinch ........... zoom (Ctrl + wheel)
+    two fingers pinch ........... zoom the whole desktop (KWin magnifier)
     two fingers drag ............ move the mouse cursor
     two fingers + third tap ..... left click at the cursor
     four fingers held 1.5s ...... panic switch: disable/enable gestures

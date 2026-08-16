@@ -73,7 +73,7 @@ Two results are easy to misread, so to be explicit:
 
 Open a text editor or Firefox, then:
 
-- **Pinch** two fingers apart — the page should zoom.
+- **Pinch** two fingers apart — the whole screen should magnify.
 - **Hold one finger and tap with another** — a right-click menu should appear
   at the holding finger.
 - **Drag two fingers** — the mouse cursor should move.
@@ -112,7 +112,7 @@ re-download with the update command above and run `./uninstall.sh` from there.
 | --- | --- |
 | One finger | Unchanged — tap, drag, flick-scroll, text selection, long-press |
 | Hold one finger, tap with another | **Right click** at the holding finger |
-| Two fingers, pinch apart / together | **Zoom** (sent as Ctrl + mouse wheel) |
+| Two fingers, pinch apart / together | **Zoom the whole desktop** (KWin magnifier) |
 | Two fingers, drag | **Move the mouse cursor**, trackpad style |
 | Two fingers down, tap with a third | **Left click** at the cursor |
 | Four fingers held 1.5s | Panic switch — disable/re-enable all gestures |
@@ -144,6 +144,7 @@ systemctl --user restart steamos-touch-gestures
 | `rotation` | `0` | `0`/`90`/`180`/`270` if the digitiser is rotated vs the panel |
 | `invert_x`, `invert_y` | `false` | Mirror an axis |
 | `cursor_speed` | `1.4` | Two-finger cursor sensitivity |
+| `zoom_mode` | `desktop` | `desktop` = magnify everything via KWin; `app` = Ctrl+wheel |
 | `zoom_step_px` | `55` | Finger separation per zoom step; lower zooms faster |
 | `hold_handoff_ms` | `600` | How long a stationary finger waits before the compositor takes over |
 | `tap_ms` | `250` | How quick the second-finger tap must be to count |
@@ -226,10 +227,18 @@ Touch the top-left corner: it should read near `(0, 0)`. Touch the bottom-right:
 it should read near your screen size. If the axes are swapped, set `rotation`;
 if one is mirrored, set `invert_x` or `invert_y`.
 
-**Zoom does nothing in some app.** Zoom is delivered as Ctrl + mouse wheel,
+**Zoom does nothing.** In the default `desktop` mode, pinching sends `Meta+=`
+and `Meta+-`, which drive KWin's Zoom effect. That effect has to be enabled:
+System Settings → Display and Monitor → Desktop Effects → tick **Zoom** under
+Accessibility. `--doctor` checks this for you. If it is enabled and pinch still
+does nothing, confirm the shortcuts at System Settings → Shortcuts → KWin →
+Zoom In / Zoom Out.
+
+In `zoom_mode = app`, zoom is delivered as Ctrl + mouse wheel,
 which is what browsers, editors, terminals and file managers use. Apps without a
-Ctrl+wheel zoom won't respond. For a system-wide magnifier instead, enable
-KWin's Zoom effect in System Settings → Display and Monitor → Compositor.
+Ctrl+wheel zoom won't respond, and the bare desktop ignores it entirely. The
+default `zoom_mode = desktop` avoids this by magnifying the whole screen
+through KWin instead.
 
 **Nothing happens at all.**
 
@@ -264,7 +273,7 @@ the touch stream. This daemon does that in userspace:
    - a **clone of the real touchscreen** for single-finger pass-through (it
      reuses the real device's name and USB ids, so any udev/hwdb calibration
      quirk that matches the panel matches the clone too),
-   - a **relative pointer** for cursor dragging and Ctrl+wheel zoom,
+   - a **relative pointer** for cursor dragging and the zoom key chords,
    - an **absolute pointer** used only to place the cursor under your finger
      before a synthetic right click. Under Wayland a touch event does not move
      the pointer, so a right click would otherwise land wherever the cursor

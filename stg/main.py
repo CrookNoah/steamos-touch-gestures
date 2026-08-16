@@ -37,6 +37,8 @@ BOOL_OPTIONS = {
     "enable_click_at_cursor",
 }
 FLOAT_OPTIONS = {"cursor_speed"}
+STRING_OPTIONS = {"zoom_mode"}
+STRING_CHOICES = {"zoom_mode": ("desktop", "app")}
 
 
 def log(message):
@@ -88,6 +90,13 @@ def load_config(path=CONFIG_PATH):
                     parsed = value.lower() in ("1", "true", "yes", "on")
                 elif key in FLOAT_OPTIONS:
                     parsed = float(value)
+                elif key in STRING_OPTIONS:
+                    parsed = value.strip().lower()
+                    choices = STRING_CHOICES.get(key)
+                    if choices and parsed not in choices:
+                        log("config line %d: %s must be one of %s, not %r"
+                            % (lineno, key, "/".join(choices), value))
+                        continue
                 else:
                     parsed = int(value)
             except ValueError:

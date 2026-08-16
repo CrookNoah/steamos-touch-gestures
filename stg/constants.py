@@ -21,6 +21,9 @@ BTN_MIDDLE = 0x112
 BTN_TOUCH = 0x14A
 
 KEY_LEFTCTRL = 29
+KEY_LEFTMETA = 125
+KEY_MINUS = 12
+KEY_EQUAL = 13
 
 # ------------------------------------------------------------ relative axes
 REL_X = 0x00

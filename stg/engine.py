@@ -58,7 +58,11 @@ class Config:
         self.mode_lock_px = 18  # displacement needed to lock zoom vs move
         self.mode_lock_ms = 60  # evidence window before committing to a mode
         self.cursor_speed = 1.4  # relative-motion multiplier
-        self.zoom_step_px = 55  # finger separation per wheel notch
+        self.zoom_step_px = 55  # finger separation per zoom step
+        # "desktop" drives KWin's Zoom effect (Meta +/-) and magnifies the whole
+        # screen, panels and all. "app" sends Ctrl+wheel, which browsers and
+        # editors treat as their own zoom but the bare desktop ignores.
+        self.zoom_mode = "desktop"
 
         # Bypass.
         self.bypass_fingers = 4

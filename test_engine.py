@@ -648,6 +648,96 @@ class ConfigFile(unittest.TestCase):
         config = load_config("/nonexistent/steamos-touch-gestures.conf")
         self.assertEqual(config.tap_ms, 250)
 
+    def test_zoom_mode_accepts_valid_values(self):
+        self.assertEqual(self._load("zoom_mode = app\n").zoom_mode, "app")
+        self.assertEqual(self._load("zoom_mode = DESKTOP\n").zoom_mode, "desktop")
+
+    def test_zoom_mode_rejects_nonsense(self):
+        config = self._load("zoom_mode = sideways\n")
+        self.assertEqual(config.zoom_mode, "desktop", "must fall back to the default")
+
+    def test_zoom_defaults_to_the_desktop_magnifier(self):
+        self.assertEqual(Config().zoom_mode, "desktop")
+
+
+class ZoomOutput(unittest.TestCase):
+    """The zoom sink emits key chords, which the engine tests never reach."""
+
+    def _sink(self, mode):
+        from stg.outputs import UinputOutput
+
+        class Recorder:
+            def __init__(self):
+                self.events = []
+
+            def emit(self, events):
+                self.events.extend(events)
+
+        out = UinputOutput.__new__(UinputOutput)
+        out.cfg = Config(zoom_mode=mode)
+        out._ctrl_held = False
+        out._meta_held = False
+        out.mouse = Recorder()
+        return out
+
+    def test_desktop_mode_sends_meta_plus_and_minus(self):
+        from stg.constants import EV_KEY, KEY_EQUAL, KEY_LEFTMETA, KEY_MINUS
+
+        out = self._sink("desktop")
+        out.zoom(2)
+        codes = [(code, value) for _, code, value in out.mouse.events]
+        self.assertEqual(codes[0], (KEY_LEFTMETA, 1), "Meta must be held first")
+        self.assertEqual(codes.count((KEY_EQUAL, 1)), 2, "one tap per notch")
+        self.assertEqual(codes.count((KEY_EQUAL, 0)), 2, "every tap released")
+
+        out.zoom(-1)
+        codes = [(code, value) for _, code, value in out.mouse.events]
+        self.assertEqual(codes.count((KEY_MINUS, 1)), 1)
+        self.assertEqual(codes.count((KEY_LEFTMETA, 1)), 1,
+                         "Meta stays held across the gesture, not re-pressed")
+        self.assertTrue(all(t == EV_KEY for t, _, _ in out.mouse.events),
+                        "desktop mode must not emit wheel events")
+
+    def test_meta_is_released_when_the_gesture_ends(self):
+        from stg.constants import KEY_LEFTMETA
+
+        out = self._sink("desktop")
+        out.zoom(1)
+        out.zoom_end()
+        codes = [(code, value) for _, code, value in out.mouse.events]
+        self.assertEqual(codes[-1], (KEY_LEFTMETA, 0),
+                         "a stuck Meta key would break the whole desktop")
+        out.zoom_end()
+        self.assertEqual(codes.count((KEY_LEFTMETA, 0)), 1, "release is idempotent")
+
+    def test_meta_is_never_tapped_bare(self):
+        # Meta pressed and released with nothing between it opens the
+        # application launcher. Every release must follow a real chord.
+        from stg.constants import KEY_EQUAL, KEY_LEFTMETA
+
+        out = self._sink("desktop")
+        out.zoom(1)
+        out.zoom_end()
+        codes = [(code, value) for _, code, value in out.mouse.events]
+        press = codes.index((KEY_LEFTMETA, 1))
+        release = codes.index((KEY_LEFTMETA, 0))
+        between = codes[press + 1:release]
+        self.assertIn((KEY_EQUAL, 1), between)
+
+    def test_app_mode_still_sends_ctrl_wheel(self):
+        from stg.constants import EV_REL, KEY_LEFTCTRL, REL_WHEEL
+
+        out = self._sink("app")
+        out.zoom(3)
+        self.assertIn((1, KEY_LEFTCTRL, 1), out.mouse.events)
+        wheel = [v for t, c, v in out.mouse.events if t == EV_REL and c == REL_WHEEL]
+        self.assertEqual(wheel, [1, 1, 1])
+
+    def test_zero_notches_emit_nothing(self):
+        out = self._sink("desktop")
+        out.zoom(0)
+        self.assertEqual(out.mouse.events, [])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

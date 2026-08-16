@@ -294,7 +294,36 @@ def run_doctor(args):
                 % (config.screen_width, config.screen_height, config.rotation,
                    config.invert_x, config.invert_y))
 
-    # -------------------------------------------------------------- 6. service
+    # ----------------------------------------------------------------- 6. zoom
+    print("\n--- zoom ---")
+    report.info("zoom_mode = %s" % config.zoom_mode)
+    if config.zoom_mode == "desktop":
+        kwinrc = os.path.expanduser("~/.config/kwinrc")
+        disabled = False
+        if os.path.exists(kwinrc):
+            try:
+                with open(kwinrc) as handle:
+                    for line in handle:
+                        if line.strip().replace(" ", "").lower() == "zoomenabled=false":
+                            disabled = True
+                            break
+            except OSError:
+                pass
+        if disabled:
+            report.fail(
+                "KWin's Zoom effect is switched off, so pinch-to-zoom cannot work",
+                "System Settings -> Display and Monitor -> Desktop Effects,\n"
+                "tick 'Zoom' under Accessibility. Or from a terminal:\n"
+                "    kwriteconfig6 --file kwinrc --group Plugins --key zoomEnabled true\n"
+                "    qdbus org.kde.KWin /KWin reconfigure",
+            )
+        else:
+            report.ok("KWin's Zoom effect is not disabled; pinch sends Meta +/-")
+        report.info("if pinch still does not magnify, check the shortcuts at\n"
+                    "System Settings -> Shortcuts -> KWin -> Zoom In / Zoom Out;\n"
+                    "this daemon sends Meta+= and Meta+-")
+
+    # -------------------------------------------------------------- 7. service
     print("\n--- service ---")
     code, enabled, _ = _systemctl("is-enabled", "%s.service" % APP)
     if code == 0:

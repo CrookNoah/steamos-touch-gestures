@@ -34,7 +34,10 @@ from .constants import (
     EV_KEY,
     EV_REL,
     INPUT_PROP_DIRECT,
+    KEY_EQUAL,
     KEY_LEFTCTRL,
+    KEY_LEFTMETA,
+    KEY_MINUS,
     REL_WHEEL,
     REL_X,
     REL_Y,
@@ -62,6 +65,7 @@ class UinputOutput(Output):
         self.cfg = config
         self.on_bypass = on_bypass
         self._ctrl_held = False
+        self._meta_held = False
         self._touch_id = 0
         self._touching = False
 
@@ -88,7 +92,8 @@ class UinputOutput(Output):
         )
         self.mouse = UinputDevice(
             "SteamOS Touch Gestures Pointer",
-            keys=(BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, KEY_LEFTCTRL),
+            keys=(BTN_LEFT, BTN_RIGHT, BTN_MIDDLE,
+                  KEY_LEFTCTRL, KEY_LEFTMETA, KEY_EQUAL, KEY_MINUS),
             rels=(REL_X, REL_Y, REL_WHEEL),
         )
         self.pointer = UinputDevice(
@@ -184,18 +189,45 @@ class UinputOutput(Output):
         self.mouse.emit(events)
 
     def zoom(self, notches):
-        if not self._ctrl_held:
-            self.mouse.emit([(EV_KEY, KEY_LEFTCTRL, 1)])
-            self._ctrl_held = True
+        """Zoom in (notches > 0) or out (notches < 0).
+
+        In "desktop" mode this taps KWin's Zoom effect shortcuts, Meta+= and
+        Meta+-. The modifier is held for the whole gesture rather than pressed
+        per step: fewer events, and it guarantees a real chord. A bare Meta
+        press and release with nothing in between opens the app launcher.
+        """
+        count = min(abs(int(notches)), 12)
+        if not count:
+            return
+
+        if self.cfg.zoom_mode == "app":
+            if not self._ctrl_held:
+                self.mouse.emit([(EV_KEY, KEY_LEFTCTRL, 1)])
+                self._ctrl_held = True
+                time.sleep(0.008)
+            step = 1 if notches > 0 else -1
+            for _ in range(count):
+                self.mouse.emit([(EV_REL, REL_WHEEL, step)])
+            return
+
+        if not self._meta_held:
+            self.mouse.emit([(EV_KEY, KEY_LEFTMETA, 1)])
+            self._meta_held = True
             time.sleep(0.008)
-        step = 1 if notches > 0 else -1
-        for _ in range(min(abs(int(notches)), 12)):
-            self.mouse.emit([(EV_REL, REL_WHEEL, step)])
+        key = KEY_EQUAL if notches > 0 else KEY_MINUS
+        for _ in range(count):
+            self.mouse.emit([(EV_KEY, key, 1)])
+            time.sleep(0.006)
+            self.mouse.emit([(EV_KEY, key, 0)])
+            time.sleep(0.006)
 
     def zoom_end(self):
         if self._ctrl_held:
             self.mouse.emit([(EV_KEY, KEY_LEFTCTRL, 0)])
             self._ctrl_held = False
+        if self._meta_held:
+            self.mouse.emit([(EV_KEY, KEY_LEFTMETA, 0)])
+            self._meta_held = False
 
     def left_click(self):
         self.mouse.emit([(EV_KEY, BTN_LEFT, 1)])
