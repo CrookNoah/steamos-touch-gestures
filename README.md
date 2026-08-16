@@ -88,6 +88,44 @@ systemctl --user restart steamos-touch-gestures
 | `enable_click_at_cursor` | `true` | Third-finger tap |
 | `bypass_fingers` / `bypass_hold_ms` | `4` / `1500` | Panic switch |
 
+## Installed, but nothing happens
+
+Run the diagnostic. It walks the whole chain — kernel module, device
+permissions, touchscreen detection, uinput creation, and whether systemd
+actually started the service — and tells you which link is broken and how to
+fix it:
+
+```sh
+steamos-touch-gestures --doctor
+```
+
+The most common cause is the **service being enabled but never started**,
+because it got bound to a systemd target this session doesn't activate. The
+doctor detects that specifically. The fix is one command:
+
+```sh
+steamos-touch-gestures --fix-service
+```
+
+Second most common: you haven't rebooted since installing. `/dev/uinput`
+permissions and `input` group membership don't apply to an already-running
+login session.
+
+If the doctor says everything is fine but gestures still do nothing, watch the
+daemon work in real time:
+
+```sh
+systemctl --user stop steamos-touch-gestures
+steamos-touch-gestures --debug
+```
+
+Then touch the screen. It prints every finger the kernel reports, every state
+the gesture machine moves through, and every event it injects. If touching
+produces no output at all, the daemon isn't seeing the panel — check which
+device `--doctor` picked. If you see fingers and state changes but the desktop
+doesn't react, the injection is being ignored rather than the gestures being
+misread, which is a different problem entirely.
+
 ## If something goes wrong
 
 **The touchscreen is misbehaving.** Hold four fingers on the screen for 1.5

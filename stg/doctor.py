@@ -1,0 +1,294 @@
+"""Self-diagnosis: walk every link in the chain and report the broken one.
+
+The daemon depends on a chain of things that can each fail silently:
+kernel module -> device permissions -> device discovery -> uinput creation ->
+the service actually being started by systemd. ``--doctor`` checks them in
+order and prints the first thing that is actually wrong, with the fix.
+"""
+
+import glob
+import os
+import subprocess
+import sys
+
+from .constants import (
+    ABS_MT_POSITION_X,
+    ABS_MT_POSITION_Y,
+    BTN_LEFT,
+    INPUT_PROP_DIRECT,
+)
+
+PASS = "\033[1;32m  ok  \033[0m"
+FAIL = "\033[1;31m FAIL \033[0m"
+WARN = "\033[1;33m warn \033[0m"
+INFO = "\033[1;34m info \033[0m"
+
+APP = "steamos-touch-gestures"
+
+
+class Report:
+    def __init__(self):
+        self.problems = []
+        self.first_fix = None
+
+    def line(self, status, text, detail=None):
+        print("[%s] %s" % (status, text))
+        if detail:
+            for part in str(detail).rstrip().split("\n"):
+                print("         %s" % part)
+
+    def ok(self, text, detail=None):
+        self.line(PASS, text, detail)
+
+    def info(self, text, detail=None):
+        self.line(INFO, text, detail)
+
+    def warn(self, text, detail=None):
+        self.line(WARN, text, detail)
+
+    def fail(self, text, fix=None, detail=None):
+        self.line(FAIL, text, detail)
+        self.problems.append(text)
+        if fix and self.first_fix is None:
+            self.first_fix = fix
+        if fix:
+            for part in fix.rstrip().split("\n"):
+                print("         \033[1m%s\033[0m" % part)
+
+
+def _run(*args):
+    try:
+        result = subprocess.run(
+            args, capture_output=True, text=True, timeout=10, check=False
+        )
+        return result.returncode, (result.stdout or "").strip(), (result.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", str(exc)
+
+
+def _systemctl(*args):
+    return _run("systemctl", "--user", *args)
+
+
+def run_doctor(args):
+    from .linuxinput import InputDevice, UinputDevice, find_touchscreen
+    from .main import CONFIG_PATH, LOCK_PATH, detect_screen, in_gaming_mode, load_config
+
+    report = Report()
+    print("=" * 68)
+    print(" %s -- diagnostics" % APP)
+    print("=" * 68)
+
+    # ---------------------------------------------------------- 1. environment
+    print("\n--- session ---")
+    report.info("python %s" % sys.version.split()[0])
+    session_type = os.environ.get("XDG_SESSION_TYPE", "<unset>")
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP", "<unset>")
+    report.info("XDG_SESSION_TYPE=%s  XDG_CURRENT_DESKTOP=%s" % (session_type, desktop))
+    if in_gaming_mode():
+        report.fail(
+            "a gamescope (Gaming Mode) session is detected",
+            "Switch to Desktop Mode. This daemon deliberately does not run in\n"
+            "Gaming Mode, where Steam Input owns the touchscreen.",
+        )
+    else:
+        report.ok("not a gamescope session")
+
+    # ------------------------------------------------------------- 2. uinput
+    print("\n--- /dev/uinput ---")
+    _, modules, _ = _run("sh", "-c", "cat /proc/modules 2>/dev/null | grep -c '^uinput'")
+    if os.path.exists("/dev/uinput"):
+        report.ok("/dev/uinput exists")
+    else:
+        report.fail(
+            "/dev/uinput is missing",
+            "sudo modprobe uinput\n"
+            "(the installer adds /etc/modules-load.d so this survives reboots)",
+        )
+
+    if os.access("/dev/uinput", os.W_OK):
+        report.ok("/dev/uinput is writable by this user")
+    else:
+        report.fail(
+            "/dev/uinput is not writable by this user",
+            "Reboot. The installer's udev rule and 'input' group membership do\n"
+            "not apply to an already-running login session.",
+            detail=_run("sh", "-c", "ls -l /dev/uinput")[1],
+        )
+
+    groups = _run("id", "-nG")[1]
+    if "input" in groups.split():
+        report.ok("user is in the 'input' group")
+    else:
+        report.warn("user is NOT in the 'input' group (a reboot may still be pending)",
+                    detail="groups: %s" % groups)
+
+    # --------------------------------------------------- 3. can we create one?
+    created = None
+    try:
+        created = UinputDevice("%s selftest" % APP, keys=(BTN_LEFT,))
+        report.ok("successfully created a test uinput device")
+    except OSError as exc:
+        report.fail(
+            "cannot create a uinput device: %s" % exc,
+            "Usually the same reboot-pending issue as above.",
+        )
+    finally:
+        if created is not None:
+            created.close()
+
+    # ------------------------------------------------------- 4. input devices
+    print("\n--- touchscreen ---")
+    nodes = sorted(glob.glob("/dev/input/event*"))
+    if not nodes:
+        report.fail("no /dev/input/event* nodes at all", "Is this really a Linux session?")
+    unreadable = []
+    rows = []
+    for node in nodes:
+        try:
+            device = InputDevice(node)
+        except OSError as exc:
+            unreadable.append("%s (%s)" % (node, exc.strerror))
+            continue
+        try:
+            direct = device.has_property(INPUT_PROP_DIRECT)
+            multitouch = device.has_abs(ABS_MT_POSITION_X) and device.has_abs(
+                ABS_MT_POSITION_Y
+            )
+            rows.append((node, device.name, direct, multitouch))
+        except OSError:
+            unreadable.append(node)
+        finally:
+            device.close()
+
+    if unreadable:
+        report.fail(
+            "%d input device(s) could not be opened" % len(unreadable),
+            "Reboot so 'input' group membership takes effect.",
+            detail="\n".join(unreadable[:8]),
+        )
+
+    print("         %-18s %-38s %-7s %s" % ("NODE", "NAME", "DIRECT", "MULTITOUCH"))
+    for node, name, direct, multitouch in rows:
+        print("         %-18s %-38s %-7s %s"
+              % (node, name[:38], "yes" if direct else "-", "yes" if multitouch else "-"))
+
+    config = load_config(args.config if hasattr(args, "config") else CONFIG_PATH)
+    source = find_touchscreen(getattr(args, "device_name", None), getattr(args, "device", None))
+    if source is None:
+        candidates = [r for r in rows if r[3]]
+        if candidates:
+            report.fail(
+                "no touchscreen matched, but multi-touch devices exist",
+                "One of these is probably it. Force it with:\n"
+                "    %s --device %s --doctor\n"
+                "then make it permanent (see README, 'Wrong device picked')."
+                % (APP, candidates[0][0]),
+            )
+        else:
+            report.fail(
+                "no touchscreen found",
+                "No device reports multi-touch positions. If the panel is listed\n"
+                "above but shows MULTITOUCH '-', this tool cannot drive it.",
+            )
+    else:
+        report.ok("touchscreen: %s (%s)" % (source.name, source.path))
+        try:
+            x = source.absinfo(ABS_MT_POSITION_X)
+            y = source.absinfo(ABS_MT_POSITION_Y)
+            report.info("digitiser range: x %d..%d  y %d..%d"
+                        % (x["min"], x["max"], y["min"], y["max"]))
+        except OSError as exc:
+            report.fail("cannot read the digitiser's axis ranges: %s" % exc)
+        try:
+            source.grab()
+            source.ungrab()
+            report.ok("can take an exclusive grab on the touchscreen")
+        except OSError as exc:
+            report.fail(
+                "cannot grab the touchscreen: %s" % exc,
+                "Another process may already hold it -- possibly this daemon.\n"
+                "    systemctl --user stop %s" % APP,
+            )
+        source.close()
+
+    # -------------------------------------------------------------- 5. display
+    print("\n--- display ---")
+    detected = detect_screen()
+    if detected:
+        report.ok("detected screen size %dx%d" % detected)
+    else:
+        report.warn("could not auto-detect screen size; using %dx%d"
+                    % (config.screen_width, config.screen_height),
+                    detail="Set screen_width / screen_height in %s" % CONFIG_PATH)
+    report.info("config in use: %dx%d rotation=%d invert_x=%s invert_y=%s"
+                % (config.screen_width, config.screen_height, config.rotation,
+                   config.invert_x, config.invert_y))
+
+    # -------------------------------------------------------------- 6. service
+    print("\n--- service ---")
+    code, enabled, _ = _systemctl("is-enabled", "%s.service" % APP)
+    if code == 0:
+        report.ok("service is enabled (%s)" % enabled)
+    else:
+        report.fail("service is not enabled (%s)" % (enabled or "not installed"),
+                    "systemctl --user enable --now %s" % APP)
+
+    code, active, _ = _systemctl("is-active", "%s.service" % APP)
+    if code == 0:
+        report.ok("service is running")
+    else:
+        report.fail(
+            "service is NOT running (state: %s)" % (active or "unknown"),
+            "systemctl --user start %s" % APP,
+        )
+
+    # The most common silent failure: bound to a target that never activates.
+    unit_path = os.path.join(
+        os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+        "systemd", "user", "%s.service" % APP,
+    )
+    bind_target = None
+    if os.path.exists(unit_path):
+        with open(unit_path) as handle:
+            for line in handle:
+                if line.startswith("WantedBy="):
+                    bind_target = line.split("=", 1)[1].strip()
+    if bind_target:
+        code, target_state, _ = _systemctl("is-active", bind_target)
+        if code == 0:
+            report.ok("bound to %s, which is active" % bind_target)
+        else:
+            report.fail(
+                "bound to %s, but that target is %s -- so the service is never started"
+                % (bind_target, target_state or "inactive"),
+                "This is the usual cause of 'installed but nothing happens'.\n"
+                "Re-bind it to a target this session actually activates:\n"
+                "    %s --fix-service" % APP,
+            )
+
+    if os.path.exists(LOCK_PATH):
+        report.info("lock file present: %s" % LOCK_PATH)
+
+    code, logs, _ = _run(
+        "journalctl", "--user", "-u", "%s.service" % APP, "-n", "20", "--no-pager"
+    )
+    if logs:
+        print("\n--- recent logs ---")
+        for line in logs.split("\n")[-20:]:
+            print("         %s" % line)
+
+    # --------------------------------------------------------------- verdict
+    print("\n" + "=" * 68)
+    if not report.problems:
+        print(" Everything checks out.")
+        print(" If gestures still do nothing, watch them live with:")
+        print("     systemctl --user stop %s" % APP)
+        print("     %s --debug" % APP)
+        print(" then touch the screen. That prints every finger and decision.")
+    else:
+        print(" %d problem(s) found. Start with the first one:" % len(report.problems))
+        for problem in report.problems:
+            print("   - %s" % problem)
+    print("=" * 68)
+    return 0 if not report.problems else 1

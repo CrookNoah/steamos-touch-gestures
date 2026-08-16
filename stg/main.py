@@ -8,6 +8,7 @@ import os
 import re
 import select
 import signal
+import subprocess
 import sys
 import time
 
@@ -98,10 +99,127 @@ def load_config(path=CONFIG_PATH):
 
 # ------------------------------------------------------------------- guards
 def in_gaming_mode():
-    """True when running under the gamescope (Big Picture) session."""
+    """True when running under the gamescope (Big Picture) session.
+
+    Checked two ways because the environment variables are only present if the
+    session imported them into the systemd user manager. Getting this wrong
+    matters: grabbing the touchscreen in Gaming Mode would take it away from
+    Steam, so the process scan is the authoritative half.
+    """
     desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
     session = os.environ.get("XDG_SESSION_DESKTOP", "").lower()
-    return "gamescope" in desktop or "gamescope" in session
+    if "gamescope" in desktop or "gamescope" in session:
+        return True
+
+    try:
+        uid = os.getuid()
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            path = "/proc/%s/comm" % entry
+            try:
+                if os.stat(path).st_uid != uid:
+                    continue
+                with open(path) as handle:
+                    if handle.read().strip() == "gamescope":
+                        return True
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return False
+
+
+def active_bind_target():
+    """Pick a systemd user target this session actually activates.
+
+    Binding to a target whose unit file merely *exists* is the classic way to
+    end up with an enabled service that never starts: where Plasma is not
+    launched through systemd, plasma-workspace.target is never reached.
+    """
+    for target in ("plasma-workspace.target", "graphical-session.target",
+                   "default.target"):
+        code, _, _ = _run("systemctl", "--user", "is-active", target)
+        if code == 0:
+            return target
+    return "default.target"
+
+
+def _run(*args):
+    try:
+        result = subprocess.run(
+            args, capture_output=True, text=True, timeout=10, check=False
+        )
+        return result.returncode, (result.stdout or "").strip(), (result.stderr or "").strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, "", str(exc)
+
+
+def cmd_fix_service(_args):
+    """Re-bind the unit to a target this session really reaches."""
+    unit = os.path.join(
+        os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")),
+        "systemd", "user", "steamos-touch-gestures.service",
+    )
+    if not os.path.exists(unit):
+        log("no unit at %s -- run install.sh first" % unit)
+        return 1
+
+    target = active_bind_target()
+    with open(unit) as handle:
+        text = handle.read()
+    rebound = []
+    for line in text.split("\n"):
+        for key in ("WantedBy=", "PartOf=", "After="):
+            if line.startswith(key):
+                line = key + target
+                break
+        rebound.append(line)
+    with open(unit, "w") as handle:
+        handle.write("\n".join(rebound))
+    log("re-bound the service to %s" % target)
+
+    for command in (
+        ("systemctl", "--user", "daemon-reload"),
+        ("systemctl", "--user", "disable", "steamos-touch-gestures.service"),
+        ("systemctl", "--user", "enable", "steamos-touch-gestures.service"),
+        ("systemctl", "--user", "restart", "steamos-touch-gestures.service"),
+    ):
+        _run(*command)
+
+    code, state, _ = _run(
+        "systemctl", "--user", "is-active", "steamos-touch-gestures.service"
+    )
+    if code == 0:
+        log("service is now running. Try the gestures.")
+        return 0
+    log("service still not running (%s). Check:" % (state or "unknown"))
+    log("    journalctl --user -u steamos-touch-gestures -n 40 --no-pager")
+    return 1
+
+
+class DebugOutput:
+    """Wraps the real sink and narrates every decision to stderr."""
+
+    def __init__(self, inner):
+        object.__setattr__(self, "_inner", inner)
+
+    def __getattr__(self, name):
+        attr = getattr(self._inner, name)
+        if not callable(attr):
+            return attr
+
+        def wrapper(*a):
+            pretty = ", ".join(
+                ("%.0f" % v if isinstance(v, float) else repr(v)) for v in a
+            )
+            log("        -> %s(%s)" % (name, pretty))
+            return attr(*a)
+
+        return wrapper
+
+    def __setattr__(self, name, value):
+        setattr(self._inner, name, value)
 
 
 def acquire_lock():
@@ -201,8 +319,16 @@ def run(args):
     x_axis = source.absinfo(ABS_MT_POSITION_X)
     y_axis = source.absinfo(ABS_MT_POSITION_Y)
 
+    def on_bypass(enabled):
+        if enabled:
+            source.ungrab()
+            log("bypass ON  - touchscreen released, gestures disabled")
+        else:
+            source.grab()
+            log("bypass OFF - gestures active")
+
     try:
-        out = UinputOutput(source, config, on_bypass=None)
+        out = UinputOutput(source, config, on_bypass=on_bypass)
     except OSError as exc:
         if exc.errno in (errno.EACCES, errno.EPERM):
             log("cannot open /dev/uinput (%s). Is the install's udev rule in place "
@@ -214,15 +340,8 @@ def run(args):
         source.close()
         return 1
 
-    def on_bypass(enabled):
-        if enabled:
-            source.ungrab()
-            log("bypass ON  - touchscreen released, gestures disabled")
-        else:
-            source.grab()
-            log("bypass OFF - gestures active")
-
-    out.on_bypass = on_bypass
+    if args.debug:
+        out = DebugOutput(out)
 
     engine = Engine(config, out, (x_axis["min"], x_axis["max"]), (y_axis["min"], y_axis["max"]))
 
@@ -248,8 +367,13 @@ def run(args):
 
     log("watching %s (%s) at %dx%d"
         % (source.name, source.path, config.screen_width, config.screen_height))
+    if args.debug:
+        log("debug mode: touch the screen. Ctrl-C to stop.")
+        log("  'fingers' is how many touches the kernel is reporting;")
+        log("  'state' is the gesture machine; '->' lines are what gets injected.")
 
     exit_code = 0
+    last_report = (None, None)
     try:
         while not stopping["flag"]:
             timeout = engine.next_deadline(time.monotonic())
@@ -288,6 +412,16 @@ def run(args):
                     engine.handle(etype, code, value, now)
 
             engine.tick(time.monotonic())
+
+            if args.debug:
+                report = (engine.state, len(engine.fingers))
+                if report != last_report:
+                    positions = "  ".join(
+                        "s%d(%.0f,%.0f)" % (f.slot, f.x, f.y)
+                        for f in sorted(engine.fingers.values(), key=lambda f: f.slot)
+                    )
+                    log("state=%-8s fingers=%d  %s" % (report[0], report[1], positions))
+                    last_report = report
     finally:
         signal.set_wakeup_fd(-1)
         os.close(wake_r)
@@ -303,6 +437,12 @@ def main(argv=None):
         prog="steamos-touch-gestures",
         description="Touchscreen gestures for SteamOS Desktop Mode.",
     )
+    parser.add_argument("--doctor", action="store_true",
+                        help="diagnose why gestures are not working, and exit")
+    parser.add_argument("--fix-service", action="store_true",
+                        help="re-bind the service to a systemd target that actually starts")
+    parser.add_argument("--debug", action="store_true",
+                        help="run in the foreground and narrate every gesture decision")
     parser.add_argument("--list", action="store_true", help="list input devices and exit")
     parser.add_argument("--calibrate", action="store_true",
                         help="print live touch coordinates to check orientation")
@@ -315,6 +455,12 @@ def main(argv=None):
 
     if args.list:
         return cmd_list()
+    if args.doctor:
+        from .doctor import run_doctor
+
+        return run_doctor(args)
+    if args.fix_service:
+        return cmd_fix_service(args)
     if args.calibrate:
         return cmd_calibrate(args)
     return run(args)

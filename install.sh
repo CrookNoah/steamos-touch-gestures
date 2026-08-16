@@ -122,14 +122,20 @@ CONF
 fi
 
 # ---------------------------------------------------------------- the service
-# Desktop Mode only: bind to Plasma's target when it exists so the daemon never
-# starts under the gamescope (Big Picture) session.
-if [ -f /usr/lib/systemd/user/plasma-workspace.target ] \
-   || [ -f /usr/local/lib/systemd/user/plasma-workspace.target ]; then
-    BIND_TARGET="plasma-workspace.target"
-else
-    BIND_TARGET="graphical-session.target"
-fi
+# Bind to a target this session actually *activates*. Testing that the unit
+# file merely exists is not enough: where Plasma is not launched through
+# systemd, plasma-workspace.target is never reached and the service ends up
+# enabled but never started -- which looks exactly like "the installer did
+# nothing". The daemon has its own runtime guard that exits under gamescope,
+# so falling back to a broader target is safe.
+BIND_TARGET=""
+for candidate in plasma-workspace.target graphical-session.target default.target; do
+    if systemctl --user is-active --quiet "$candidate" 2>/dev/null; then
+        BIND_TARGET="$candidate"
+        break
+    fi
+done
+[ -n "$BIND_TARGET" ] || BIND_TARGET="default.target"
 say "Binding the service to $BIND_TARGET"
 
 cat > "$UNIT" <<EOF
@@ -173,16 +179,16 @@ if [ "$NEEDS_RELOGIN" = "1" ] || [ "$UINPUT_OK" = "0" ] || [ -z "$DETECTED" ]; t
     warn "(Your user was just added to the 'input' group and/or /dev/uinput"
     warn " permissions changed; neither applies to an already-running session.)"
     echo
-    say  "Reboot, then you're done. Verify with:"
-    echo "    systemctl --user status $APP_NAME"
+    say  "Reboot, then you're done. If gestures still do nothing, run:"
+    echo "    $APP_NAME --doctor"
 else
     systemctl --user restart "$APP_NAME.service" || true
     sleep 1
     if systemctl --user is-active --quiet "$APP_NAME.service"; then
         say "Running. Gestures are live now."
     else
-        warn "Service did not start. Logs:"
-        echo "    journalctl --user -u $APP_NAME -n 40 --no-pager"
+        warn "Service did not start. Diagnose with:"
+        echo "    $APP_NAME --doctor"
     fi
 fi
 
@@ -196,6 +202,8 @@ cat <<EOF
     two fingers + third tap ..... left click at the cursor
     four fingers held 1.5s ...... panic switch: disable/enable gestures
 
-  Config ..... $CONFIG
-  Uninstall .. $SOURCE_DIR/uninstall.sh
+  Nothing happening?   $APP_NAME --doctor
+  Watch it live ....   $APP_NAME --debug
+  Config ..........    $CONFIG
+  Uninstall .......    $SOURCE_DIR/uninstall.sh
 EOF
