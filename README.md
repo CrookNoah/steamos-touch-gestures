@@ -9,6 +9,11 @@ Steam Input already own the touchscreen.
 
 ## Install
 
+**A reboot is part of the install, not an optional extra.** Gestures cannot
+work before it. Follow all four steps.
+
+### 1. Download and run the installer
+
 In Desktop Mode, open Konsole. `git` may not be present on SteamOS, so the
 short path uses `curl` and `tar`, which are:
 
@@ -26,9 +31,68 @@ cd steamos-touch-gestures
 ./install.sh
 ```
 
-Reboot if it asks you to (it does the first time, because `/dev/uinput`
-permissions and `input` group membership don't apply to an already-running
-session). That's it.
+If sudo rejects your password, the `deck` user may not have one yet. Run
+`passwd` once to set it, then re-run the installer.
+
+### 2. Reboot
+
+```sh
+sudo reboot
+```
+
+This is required on a first install and is not something you can skip. The
+installer adds a udev rule for `/dev/uinput` and puts your user in the `input`
+group; **neither applies to a login session that was already running**. Until
+you reboot, the daemon cannot read the touchscreen, and nothing at all will
+happen.
+
+### 3. Verify
+
+Back in Desktop Mode, open Konsole and run:
+
+```sh
+steamos-touch-gestures --doctor
+```
+
+You want `Everything checks out.` at the bottom. If the command is not found,
+open a *new* Konsole window (the installer added `~/.local/bin` to your PATH
+and that only applies to terminals opened afterwards), or use the full path:
+
+```sh
+~/.local/bin/steamos-touch-gestures --doctor
+```
+
+Two results are easy to misread, so to be explicit:
+
+- **`the touchscreen is grabbed by this daemon`** — this is **success**. It
+  means the daemon is running and has the panel, exactly as intended.
+- **`N input devices could not be opened`** — you have not rebooted, or the
+  reboot did not apply. Go back to step 2.
+
+### 4. Try the gestures
+
+Open a text editor or Firefox, then:
+
+- **Pinch** two fingers apart — the page should zoom.
+- **Hold one finger and tap with another** — a right-click menu should appear
+  at the holding finger.
+- **Drag two fingers** — the mouse cursor should move.
+
+If any of these do nothing, go to
+[Installed, but nothing happens](#installed-but-nothing-happens) below.
+
+## Update
+
+Re-running the installer over an existing install is safe and keeps your
+config:
+
+```sh
+cd ~ && rm -rf steamos-touch-gestures-main
+curl -L https://github.com/CrookNoah/steamos-touch-gestures/archive/refs/heads/main.tar.gz | tar xz
+cd steamos-touch-gestures-main && ./install.sh
+```
+
+No reboot needed for an update — only the first install needs one.
 
 ## Uninstall
 
@@ -36,8 +100,11 @@ session). That's it.
 ./uninstall.sh
 ```
 
-Takes effect immediately — no reboot. The touchscreen is back to stock the
-moment it returns.
+Run it from the folder you installed from. Takes effect immediately — no
+reboot. The touchscreen is back to stock the moment it returns.
+
+Keep that folder around, since `uninstall.sh` lives in it. If you deleted it,
+re-download with the update command above and run `./uninstall.sh` from there.
 
 ## Gestures
 
@@ -105,17 +172,23 @@ terminals opened afterwards — so in the terminal you installed from, the bare
 command name gives `command not found` even though the install worked fine.
 Every command below works with the full path too.
 
-The most common cause is the **service being enabled but never started**,
-because it got bound to a systemd target this session doesn't activate. The
-doctor detects that specifically. The fix is one command:
+Causes, most common first:
+
+**1. You haven't rebooted.** By far the most likely. See step 2 of the install.
+The doctor reports this as input devices that could not be opened, and says so
+in its summary.
+
+**2. The service is enabled but was never started**, because it got bound to a
+systemd target this session doesn't activate. The doctor detects this
+specifically — it reports the bind target as inactive. One command fixes it:
 
 ```sh
 steamos-touch-gestures --fix-service
 ```
 
-Second most common: you haven't rebooted since installing. `/dev/uinput`
-permissions and `input` group membership don't apply to an already-running
-login session.
+**3. Something else holds the touchscreen.** The doctor names the process. Note
+that `the touchscreen is grabbed by this daemon` is *not* a problem — that is
+the daemon running correctly.
 
 If the doctor says everything is fine but gestures still do nothing, watch the
 daemon work in real time:
