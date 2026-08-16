@@ -6,6 +6,7 @@ the service actually being started by systemd. ``--doctor`` checks them in
 order and prints the first thing that is actually wrong, with the fix.
 """
 
+import errno
 import glob
 import os
 import subprocess
@@ -68,6 +69,53 @@ def _run(*args):
 
 def _systemctl(*args):
     return _run("systemctl", "--user", *args)
+
+
+def _fd_holders(path):
+    """Which processes have this device node open? [(pid, comm, cmdline)].
+
+    EVIOCGRAB returning EBUSY only says *someone* holds the device
+    exclusively. Naming them turns a dead end into an answer -- and most often
+    the answer is 'this daemon, working correctly'.
+    """
+    holders = []
+    try:
+        target = os.path.realpath(path)
+    except OSError:
+        target = path
+    me = str(os.getpid())
+    try:
+        entries = os.listdir("/proc")
+    except OSError:
+        return holders
+    for entry in entries:
+        if not entry.isdigit() or entry == me:
+            continue
+        fd_dir = "/proc/%s/fd" % entry
+        try:
+            names = os.listdir(fd_dir)
+        except OSError:
+            continue  # not ours, or gone
+        for name in names:
+            try:
+                link = os.readlink(os.path.join(fd_dir, name))
+            except OSError:
+                continue
+            if link in (target, path):
+                comm, cmdline = "?", ""
+                try:
+                    with open("/proc/%s/comm" % entry) as handle:
+                        comm = handle.read().strip()
+                except OSError:
+                    pass
+                try:
+                    with open("/proc/%s/cmdline" % entry) as handle:
+                        cmdline = handle.read().replace("\0", " ").strip()
+                except OSError:
+                    pass
+                holders.append((entry, comm, cmdline))
+                break
+    return holders
 
 
 def run_doctor(args):
@@ -205,11 +253,32 @@ def run_doctor(args):
             source.ungrab()
             report.ok("can take an exclusive grab on the touchscreen")
         except OSError as exc:
-            report.fail(
-                "cannot grab the touchscreen: %s" % exc,
-                "Another process may already hold it -- possibly this daemon.\n"
-                "    systemctl --user stop %s" % APP,
-            )
+            if exc.errno == errno.EBUSY:
+                holders = _fd_holders(source.path)
+                detail = "\n".join(
+                    "pid %s  %s  %s" % holder for holder in holders
+                ) or "(could not identify the holder)"
+                ours = any(
+                    (APP in holder[2]) or ("stg.main" in holder[2]) for holder in holders
+                )
+                if ours:
+                    report.ok(
+                        "the touchscreen is grabbed by this daemon -- expected while "
+                        "it is running", detail=detail,
+                    )
+                    report.info(
+                        "so the daemon IS live. To watch it decide, stop it first:\n"
+                        "    systemctl --user stop %s\n"
+                        "    %s --debug" % (APP, APP)
+                    )
+                else:
+                    report.fail(
+                        "another program holds an exclusive grab on the touchscreen",
+                        "Close whatever is listed below, then re-run --doctor.",
+                        detail=detail,
+                    )
+            else:
+                report.fail("cannot grab the touchscreen: %s" % exc)
         source.close()
 
     # -------------------------------------------------------------- 5. display
@@ -287,8 +356,20 @@ def run_doctor(args):
         print("     %s --debug" % APP)
         print(" then touch the screen. That prints every finger and decision.")
     else:
-        print(" %d problem(s) found. Start with the first one:" % len(report.problems))
+        print(" %d problem(s) found:" % len(report.problems))
         for problem in report.problems:
             print("   - %s" % problem)
+        # Permission problems are all one problem wearing several hats, and a
+        # reboot fixes every one of them. Say so instead of sending the user
+        # chasing each line separately.
+        reboot_markers = ("not writable", "could not be opened", "cannot create a uinput")
+        if any(marker in problem for problem in report.problems
+               for marker in reboot_markers):
+            print("")
+            print(" Most of these are the same thing: the udev rule and 'input'")
+            print(" group membership from the installer do not apply to a login")
+            print(" session that was already running.")
+            print("")
+            print("   >>> Reboot, then run this again. <<<")
     print("=" * 68)
     return 0 if not report.problems else 1
