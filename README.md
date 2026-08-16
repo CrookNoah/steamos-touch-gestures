@@ -1,0 +1,180 @@
+# SteamOS Touch Gestures
+
+Touchscreen gestures for **SteamOS Desktop Mode** on handhelds like the ROG Ally.
+Adds pinch-to-zoom, a trackpad-style draggable mouse cursor, and a hold-and-tap
+right click for copy/paste menus — without touching the immutable system image.
+
+Deliberately does **not** run in Gaming Mode / Big Picture, where gamescope and
+Steam Input already own the touchscreen.
+
+## Install
+
+In Desktop Mode, open Konsole. `git` may not be present on SteamOS, so the
+short path uses `curl` and `tar`, which are:
+
+```sh
+curl -L https://github.com/CrookNoah/steamos-touch-gestures/archive/refs/heads/main.tar.gz | tar xz
+cd steamos-touch-gestures-main
+./install.sh
+```
+
+Or, with git:
+
+```sh
+git clone https://github.com/CrookNoah/steamos-touch-gestures
+cd steamos-touch-gestures
+./install.sh
+```
+
+Reboot if it asks you to (it does the first time, because `/dev/uinput`
+permissions and `input` group membership don't apply to an already-running
+session). That's it.
+
+## Uninstall
+
+```sh
+./uninstall.sh
+```
+
+Takes effect immediately — no reboot. The touchscreen is back to stock the
+moment it returns.
+
+## Gestures
+
+| Gesture | Result |
+| --- | --- |
+| One finger | Unchanged — tap, drag, flick-scroll, text selection, long-press |
+| Hold one finger, tap with another | **Right click** at the holding finger |
+| Two fingers, pinch apart / together | **Zoom** (sent as Ctrl + mouse wheel) |
+| Two fingers, drag | **Move the mouse cursor**, trackpad style |
+| Two fingers down, tap with a third | **Left click** at the cursor |
+| Four fingers held 1.5s | Panic switch — disable/re-enable all gestures |
+
+Two notes on the design:
+
+**Single-finger input is preserved, not replaced.** The daemon takes exclusive
+control of the digitiser and republishes single-finger touches through a clone
+of the real device, so everything you already do with one finger keeps working
+exactly as before, including whatever long-press behaviour your apps have.
+
+**The cursor is relative, like a trackpad.** Two fingers drag the pointer from
+wherever it currently is, rather than teleporting it under your fingers. That is
+what makes it useful — you can nudge the cursor into a corner your fingers can't
+comfortably reach. The third-finger tap is there so a cursor you dragged
+somewhere is actually clickable; without it the feature would be decorative.
+
+## Configuration
+
+`~/.config/steamos-touch-gestures.conf`. Apply changes with:
+
+```sh
+systemctl --user restart steamos-touch-gestures
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `screen_width`, `screen_height` | auto | Display size; auto-detected from DRM |
+| `rotation` | `0` | `0`/`90`/`180`/`270` if the digitiser is rotated vs the panel |
+| `invert_x`, `invert_y` | `false` | Mirror an axis |
+| `cursor_speed` | `1.4` | Two-finger cursor sensitivity |
+| `zoom_step_px` | `55` | Finger separation per zoom step; lower zooms faster |
+| `hold_handoff_ms` | `600` | How long a stationary finger waits before the compositor takes over |
+| `tap_ms` | `250` | How quick the second-finger tap must be to count |
+| `move_slop` | `14` | Pixels of travel before a touch counts as a drag |
+| `mode_lock_px` / `mode_lock_ms` | `18` / `60` | Evidence needed to commit to zoom vs cursor-move |
+| `enable_right_click` | `true` | Hold + tap |
+| `enable_zoom` | `true` | Pinch |
+| `enable_cursor_drag` | `true` | Two-finger cursor |
+| `enable_click_at_cursor` | `true` | Third-finger tap |
+| `bypass_fingers` / `bypass_hold_ms` | `4` / `1500` | Panic switch |
+
+## If something goes wrong
+
+**The touchscreen is misbehaving.** Hold four fingers on the screen for 1.5
+seconds — that releases the digitiser entirely and gives you stock behaviour
+back. Four fingers again re-enables gestures. If the daemon is wedged badly
+enough to ignore that, `systemctl --user stop steamos-touch-gestures` from a
+terminal or SSH does the same thing; so does killing the process, since the
+kernel drops the exclusive grab when the process dies. There is no state in
+which a crash leaves your touchscreen dead.
+
+**The cursor moves along the wrong axis, or mirrored.** The digitiser is rotated
+relative to the panel. Find your numbers with:
+
+```sh
+steamos-touch-gestures --calibrate
+```
+
+Touch the top-left corner: it should read near `(0, 0)`. Touch the bottom-right:
+it should read near your screen size. If the axes are swapped, set `rotation`;
+if one is mirrored, set `invert_x` or `invert_y`.
+
+**Zoom does nothing in some app.** Zoom is delivered as Ctrl + mouse wheel,
+which is what browsers, editors, terminals and file managers use. Apps without a
+Ctrl+wheel zoom won't respond. For a system-wide magnifier instead, enable
+KWin's Zoom effect in System Settings → Display and Monitor → Compositor.
+
+**Nothing happens at all.**
+
+```sh
+systemctl --user status steamos-touch-gestures
+journalctl --user -u steamos-touch-gestures -n 50 --no-pager
+steamos-touch-gestures --list      # is the touchscreen detected?
+```
+
+**Wrong device picked** (e.g. you have a stylus digitiser too):
+
+```sh
+steamos-touch-gestures --list
+# then set the device explicitly in the service:
+systemctl --user edit steamos-touch-gestures
+#   [Service]
+#   ExecStart=
+#   ExecStart=%h/.local/bin/steamos-touch-gestures --device /dev/input/eventN
+```
+
+## How it works
+
+`libinput` deliberately does not synthesise pinch or multi-finger tap gestures
+for touchscreens — it forwards raw touch points and lets each application decide.
+So these gestures cannot come from a config toggle; something has to interpret
+the touch stream. This daemon does that in userspace:
+
+1. Opens the digitiser's `/dev/input/eventN` and takes an exclusive `EVIOCGRAB`,
+   so the compositor no longer sees raw touches.
+2. Runs the multi-touch slot stream through a gesture state machine.
+3. Emits the results through three `/dev/uinput` devices:
+   - a **clone of the real touchscreen** for single-finger pass-through (it
+     reuses the real device's name and USB ids, so any udev/hwdb calibration
+     quirk that matches the panel matches the clone too),
+   - a **relative pointer** for cursor dragging and Ctrl+wheel zoom,
+   - an **absolute pointer** used only to place the cursor under your finger
+     before a synthetic right click. Under Wayland a touch event does not move
+     the pointer, so a right click would otherwise land wherever the cursor
+     happened to be sitting.
+
+Because injection happens at the kernel level, this works under Wayland —
+unlike `touchegg` and other X11-era tools that rely on XTest.
+
+### Why it survives SteamOS updates
+
+The daemon is pure Python standard library: no compiled extension, so nothing
+needs a toolchain that SteamOS's read-only `/usr` doesn't have, and
+`steamos-readonly disable` is never required. Code, config and the systemd user
+unit live under `$HOME`. The only files outside it are a udev rule and a
+`modules-load.d` entry in `/etc`, which SteamOS preserves across updates.
+
+## Development
+
+The gesture state machine is pure logic with no syscalls, so the whole gesture
+vocabulary is testable without a touchscreen:
+
+```sh
+python3 test_engine.py
+```
+
+- `stg/engine.py` — gesture recognition. No I/O; drives an output sink.
+- `stg/outputs.py` — the three uinput devices.
+- `stg/linuxinput.py` — evdev/uinput ioctls via `fcntl`, no dependencies.
+- `stg/constants.py` — kernel ABI constants and struct layouts.
+- `stg/main.py` — config, device discovery, event loop.
